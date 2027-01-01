@@ -1,0 +1,215 @@
+<div align="center">
+
+<img src="public/icon.gif" alt="Mania 生涯日历" width="160" />
+
+# Mania 生涯日历
+
+**osu!mania 实时双倍速难度看板 · 五键型每日最佳状态日历 · 生涯巅峰追踪器**
+
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6?logo=windows&logoColor=white)](#)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](#)
+[![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?logo=nodedotjs&logoColor=white)](#)
+[![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](#)
+[![Vite](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)](#)
+[![osu!mania](https://img.shields.io/badge/osu!mania-4K%20%7C%206K%20%7C%207K-FF66AA?logo=osu&logoColor=white)](#)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+基于 [**LeoBlackMT/osumania_map_analyser**](https://github.com/LeoBlackMT/osumania_map_analyser) 难度与键型算法引擎打造 · 参考 osu!lazer 美术风格 · 暗色 / 亮色双主题
+
+</div>
+
+---
+
+## 📖 这是什么？
+
+**Mania 生涯日历**是一个本地运行的 osu!mania 练习追踪工具。它在选歌时实时给出**当前倍速 + 原速**两套难度、星数与键型判断，在你进入谱面时切换到轻量置顶悬浮窗展示帧率无关的按键 / KPS / 密度曲线，并把每一局成绩按 **叠 / 切 / 技 / 乱 / 面** 五种键型自动归档到日历中，形成你专属的「每日最佳状态」与「4K / 6K / 7K 独立生涯巅峰榜」。
+
+- 🔒 **纯本地运行**：所有数据保存在程序目录的 SQLite 中，不上传任何服务器
+- 👁️ **只读内存读取**：仅使用只读句柄读取 osu!stable / osu!lazer 状态，零注入、零修改
+- ⚡ **不打扰打图**：分析在低优先级 Node 子进程中完成，游玩时自动降频静默
+
+## ✨ 核心特性
+
+### 🎯 实时双倍速难度（Mixed 全套算法引擎）
+
+- 自动检测 **osu!stable**（32 位只读特征码 + 锚点缓存）与 **osu!lazer**（64 位偏移表 + CLI 元数据自省），并兼容 **tosu**（`127.0.0.1:24050`）零额外读取复用
+- 自动定位 stable `Songs` 目录（内存 `BeatmapDirectory` / `osu!.<User>.cfg` / 注册表）与 lazer `storage.ini` / `%APPDATA%\osu\files` 数据仓
+- 选歌时同时展示 **当前模组倍速**（DT 1.50x、HT 0.75x、Lazer 自定义 1.15x / 1.25x…）与 **原速 1.00x** 的：
+  - 段位标签（如 `Jack α`、`Stream 10`、`LN 12`）
+  - 星数（SR）
+  - Sunny 难度密度曲线
+  - Etterna MinaCalc MSD 技能拆解
+
+### 🗂️ 五大键型自动识别
+
+| 键型 | 英文 | 识别范围 |
+| --- | --- | --- |
+| **叠** | `Jack` | Chordjack / Speedjack / Longjacks / Minijacks（如 `Jack α`、`Jack β`） |
+| **切** | `Chord` | Jumpstream / Handstream / Jumptrill / Split Trill 多押切谱（如 `Chord α`） |
+| **技** | `Tech` | Technical 变奏 / 复合卡手技术谱（如 `Tech α`、`Tech 10`） |
+| **乱** | `Stream` | 高速单键楼梯 / 交互乱谱（如 `Stream α`） |
+| **面** | `LN` | Long Note 长条 / 混合面谱，保留 MMA 原生等级标签（如 `LN 11`、`Hypersovae LN 16`） |
+
+### 🏅 ScoreV1 / ScoreV2 段位过关线与准度折算
+
+- **常规四键型（叠 / 切 / 技 / 乱）**：按 **ScoreV1 ≥ 96.0%** 认证为该谱面段位；`92.0% ~ 96.0%` 区间按准度平滑向下折算等效希腊段位（例如 Alpha 谱打出 95% 记为 `Jack α` 低小档）；更低或中途退出仅计入当日 PC
+- **面条键型（面 LN）**：按 **ScoreV2 ≥ 97.0%**（305 权重 MAX 计分）认证通过该 LN 段位；`93.0% ~ 97.0%` 自动折算等效 LN 等级；可在设置中开启「严格要求原生 ScoreV2 Mod」
+
+### 📅 生涯日历与巅峰榜
+
+- 每日按五种键型记录当日最佳成绩与 PC，形成可视化月历
+- **4K / 6K / 7K 独立巅峰榜**：按段位与折算记录排序，看到自己的每一小步成长
+- Vibro 谱面自动识别并隔离，避免污染常规叠键巅峰
+- 点击任意日期可查看当日详情；点击曲目可打开谱面抽屉查看难度拆解
+
+### 🪟 原生置顶悬浮小窗（`OverlayHost.exe`）
+
+在主界面右上角点击 **「开启置顶悬浮窗 / 关闭置顶窗」** 一键启停。原生 WPF 透明毛玻璃小窗，内存占用约 15 MB，零浏览器渲染负担：
+
+- **选歌时**：显示当前倍速 / 原速难度与自动展开的密度曲线
+- **打歌时**：自动切入游玩专注模式——120Hz 零延迟多指按键高亮、实时 KPS / 峰值 KPS、单指 ACC 与密度曲线进度游标
+
+| 快捷键 | 功能 |
+| --- | --- |
+| `Ctrl + Shift + O` | 全局隐藏 / 呼出置顶窗 |
+| `Ctrl + Shift + C` | 全局切换鼠标点击穿透 |
+| `Ctrl + Shift + T` | 全局切换置顶状态 |
+
+### 📥 本地历史成绩一键导入
+
+点击右上角 **「导入历史成绩」**，程序会自动定位本机 osu! 目录，读取 `osu!.db` / `scores.db` / `Data\r` 回放还原往期生涯巅峰，并支持自动下载完整 `.osz` 谱面到游戏 `Songs` 目录。
+
+### 🚀 针对音游体验的性能优化
+
+- **只读零注入**：仅使用 `PROCESS_VM_READ | PROCESS_QUERY_INFORMATION` 只读句柄
+- **游玩静默省流模式**：进入 `play` 状态自动降频至 500ms 极简采样，暂停一切后台谱面分析与界面三角动效
+- **低优先级子进程 + SQLite 持久缓存**：MMA Node 计算进程运行于 `BELOW_NORMAL_PRIORITY_CLASS`，系统始终优先保障 `osu!.exe` 音频与帧率；每张谱面分析一次即落盘缓存，再次选歌耗时 `< 1 ms`
+
+## 🚀 快速开始
+
+### 环境要求
+
+- Windows 10 / 11 x64
+- [Python 3.10+](https://www.python.org/downloads/)（安装时勾选 *Add Python to PATH*）
+- [Node.js 18+](https://nodejs.org/)（用于运行 MMA 难度分析引擎）
+- 本机已安装 osu!stable 或 osu!lazer（可选安装 tosu，用于复用其数据源）
+
+### 方式一：下载 Release 压缩包（推荐）
+
+1. 前往本仓库的 **Releases** 页面，下载最新版 `Mania生涯日历_纯净分享版.zip`
+2. 解压到任意目录（请勿在压缩包内直接双击运行）
+3. 双击 **`启动Mania生涯日历.bat`**
+4. 程序会自动启动本地服务并在独立应用窗口中打开界面（默认 `http://127.0.0.1:8788`）
+
+> 压缩包为纯净版：不包含任何个人战绩、谱面缓存或窗口配置，首次启动会在程序目录自动创建全新的 `data/` 数据库。
+
+### 方式二：从源码运行
+
+```powershell
+# 1. 克隆仓库
+git clone https://github.com/Cir-Vampire/mania-skill-calendar.git
+cd mania-skill-calendar
+
+# 2. 构建前端（仓库已包含预构建的 dist/，可跳过；修改前端后需重新构建）
+npm install
+npm run build
+
+# 3. 启动
+py serve.py
+```
+
+也可以直接双击仓库根目录的 `启动Mania生涯日历.bat`。
+
+### 方式三：二次开发（热更新）
+
+```powershell
+# 终端 A：启动后端（8788 端口）
+py serve.py
+
+# 终端 B：启动 Vite 开发服务器（5175 端口，/api 反向代理到 8788）
+npm run dev
+```
+
+## 🧠 工作原理
+
+```text
+┌─────────────────────────┐
+│  osu!stable / lazer     │  （或 tosu: 127.0.0.1:24050）
+│  进程内存（只读）         │
+└───────────┬─────────────┘
+            │ 只读读取状态 / 谱面 / 成绩
+            ▼
+┌─────────────────────────┐      ┌──────────────────────────┐
+│  backend/osu_reader.py  │─────▶│  backend/analyzer_worker │
+│  偏移表匹配 · 状态解析    │      │  Node 常驻进程 (低优先级)  │
+└───────────┬─────────────┘      │  vendor/mma 全套分析管线   │
+            │                    └────────────┬─────────────┘
+            ▼                                 │ SR / 段位 / 键型 / MSD
+┌─────────────────────────┐                   │
+│  tracker_service.py     │◀──────────────────┘
+│  段位评估 · 日历归档      │
+└───────────┬─────────────┘
+            │
+   ┌────────┴─────────┐
+   ▼                  ▼
+SQLite data/      HTTP API (8788) ──▶ React 前端 (dist/)
+                  + WPF 置顶悬浮窗 (overlay/OverlayHost.exe)
+```
+
+## 📁 项目结构
+
+```text
+mania-skill-calendar/
+├── 启动Mania生涯日历.bat      # Windows 一键启动器
+├── serve.py                   # 本地 HTTP 服务 + 悬浮窗进程管理
+├── backend/                   # Python 后端
+│   ├── tracker_service.py     #   核心追踪服务（状态机、分析调度、日历写入）
+│   ├── osu_reader.py          #   osu!stable / lazer 只读内存读取（移植自 MMA）
+│   ├── osu_importer.py        #   本地历史成绩导入（osu!.db / scores.db / 回放）
+│   ├── scores_recovery.py     #   成绩数据库恢复
+│   ├── skill_rating.py        #   五键型段位认证与准度折算
+│   ├── od_recalc.py           #   OD 归一化准确率计算
+│   ├── db.py                  #   SQLite 持久化（plays / daily_stats / analysis_cache / settings）
+│   ├── analyzer_worker.mjs    #   MMA 管线的 Node 常驻分析进程
+│   └── thumb_cache.py         #   谱面封面缩略图缓存
+├── src/                       # React + TypeScript 前端
+│   └── components/            #   CalendarPanel / DayInspector / CareerPeaksRow 等
+├── public/                    # 图标、字体、manifest
+├── dist/                      # 预构建前端产物（随仓库分发）
+├── overlay/                   # 原生 WPF 置顶悬浮窗（C# 源码 + 预编译 exe）
+├── vendor/mma/                # 内置 MMA 难度 / 键型分析引擎（MIT）
+├── offsets/                   # osu!stable / lazer 内存偏移表
+├── package_clean_release.py   # 生成纯净分享 ZIP 的打包脚本
+├── THIRD_PARTY_NOTICES.md     # 第三方代码与组件来源声明
+└── package.json / vite.config.ts / tsconfig.json
+```
+
+## 🔐 隐私与安全
+
+- 所有个人数据仅保存在本机 `data/`（已加入 `.gitignore`），本仓库与 Release 压缩包均不包含任何个人战绩、谱面缓存、账号信息或窗口位置配置
+- 程序不联网上传任何数据；网络访问仅用于：下载缺失谱面的 `.osz`、读取本地 `127.0.0.1` 服务
+- 对 osu! 进程仅做只读内存读取，不注入、不修改内存、不伪造输入
+
+## 🙏 鸣谢与第三方声明
+
+> **重要声明：本项目的核心思路与大量代码引用 / 移植自开源项目 [`LeoBlackMT/osumania_map_analyser`](https://github.com/LeoBlackMT/osumania_map_analyser)（MMA）。** 没有上游作者的开源工作，就没有这个项目。完整声明见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
+- **[LeoBlackMT/osumania_map_analyser](https://github.com/LeoBlackMT/osumania_map_analyser)**（MIT，Copyright (c) 2026 Leo_Black）
+  - `vendor/mma/` 整目录拷贝自 MMA 的难度与键型分析引擎，保留其 [`LICENSE`](vendor/mma/LICENSE) 与 `parser/vendor/simfile-parser/NOTICE.md`
+  - `backend/analyzer_worker.mjs` 封装并调用 MMA 的 `runAnalysisPipeline` 与各估计器
+  - `backend/osu_reader.py` 的只读内存读取架构移植自 MMA 的 Rust `desktop/src/osu/` 模块
+  - `offsets/` 偏移表体系来自 MMA 桌面壳（`mma-shell`），保留原说明文档
+- **Etterna / MinaCalc**：`vendor/mma/ett/versions/` 中的 MSD 计算模型移植（minaclac 0.68.0-Unofficial ~ 0.75.0）
+- **Companella / ONNX Runtime Web**、**Interlude**、**simfile-parser**，以及 Roxy / Azusa / Sunny / Polaris / Daniel / XDC1 / Proj7k / Rework / LaneAcc 等估计器实现（随 MMA 引入，遵循各自上游许可证）
+- **osu! / osu!lazer**：界面视觉风格与 Torus 字体来源；Outfit、Space Grotesk 字体来自 Google Fonts（SIL OFL 1.1）
+- **React / Vite / Lucide Icons / TypeScript** 等前端开源依赖
+
+本项目是独立衍生应用，与上述项目的作者及 ppy Pty Ltd / osu! 官方均无隶属或背书关系。
+
+## ⚠️ 免责声明
+
+本项目为非官方、非营利的社区爱好者工具，仅供个人练习与数据统计使用。程序不提供任何作弊、自动游玩或影响对局公平性的功能。使用本工具产生的任何后果由使用者自行承担。
+
+## 📄 许可证
+
+本项目自有代码基于 [MIT License](LICENSE) 开源。**第三方组件与引用 / 移植的代码（尤其是 `vendor/mma/` 及其衍生部分）不适用本项目许可证，一律遵循其上游许可证**，详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 与 [`vendor/mma/LICENSE`](vendor/mma/LICENSE)。

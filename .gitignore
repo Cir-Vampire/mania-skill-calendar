@@ -1,0 +1,34 @@
+# Personal runtime data (local SQLite plays DB, analysis cache, .osu cache, anchors)
+/data/
+
+# Personal overlay window position
+/overlay/overlay_pos.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.venv/
+venv/
+
+# Node
+node_modules/
+.vite/
+*.tsbuildinfo
+
+# Databases / logs / temp
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.log
+*.tmp
+*.bak
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
