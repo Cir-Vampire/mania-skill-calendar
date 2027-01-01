@@ -10,6 +10,7 @@ Includes:
   - Pre-compiled native topmost overlay (`overlay/OverlayHost.exe` + `app.ico` + source)
   - Python backend (`serve.py`, `backend/`) + vendored MMA engine (`vendor/`, `offsets/`)
   - Self-contained launcher (`启动Mania生涯日历.bat`) and `使用说明.txt`
+  - Lazer debug packer (`打包Lazer成绩调试包.bat`, `pack_lazer_scores.py`)
 """
 
 from __future__ import annotations
@@ -102,12 +103,20 @@ README_TXT = """============================================================
   * 面条 (LN) 按 ScoreV2 >= 97% 达标，并支持双轨常规计分。
 - 本地历史成绩一键导入：点击右上角「导入历史成绩」可自动定位本机 osu! 目录，读取 osu!.db / scores.db / Data\\r 回放还原往期生涯巅峰，并支持自动下载完整 .osz 谱面到游戏 Songs 目录。
 
+【排查工具（反馈 Bug）】
+如导入 osu!lazer 成绩出现玩家名缺失 / 条数不对 / 谱面读不到等问题：
+1. 先完全退出 osu!lazer；
+2. 双击「打包Lazer成绩调试包.bat」，按提示操作，会生成 lazer_scores_min_<时间>.zip；
+3. 把生成的 zip 发给开发者即可定位问题。
+说明：该工具只打包 client.realm、脱敏后的 game.ini（不含 Token）、exports/ 与 files/ 中的回放以及统计信息，
+      不会包含皮肤、歌曲音频、背景图、日志、online.db 或任何登录凭证。
+
 【隐私与洁净说明】
 本分享包不包含任何个人记录、谱面文件或账号数据；首次启动会在程序目录自动创建全新的本地 data/ 数据库。
 """
 
 INCLUDE_DIRS = ("backend", "dist", "vendor", "offsets")
-INCLUDE_FILES = ("serve.py",)
+INCLUDE_FILES = ("serve.py", "pack_lazer_scores.py", "打包Lazer成绩调试包.bat")
 INCLUDE_OVERLAY_FILES = ("OverlayHost.exe", "OverlayHost.cs", "app.ico")
 
 FORBIDDEN_DIR_NAMES = {"__pycache__", "node_modules", "data", ".git", ".vite"}
@@ -142,7 +151,13 @@ def build_clean_zip() -> str:
         for rel in INCLUDE_FILES:
             src = os.path.join(APP_DIR, rel)
             if os.path.isfile(src):
-                zf.write(src, f"{ROOT_FOLDER}/{rel}")
+                if rel.lower().endswith(".bat"):
+                    # Ensure CRLF for Windows cmd.exe
+                    with open(src, "r", encoding="utf-8", errors="replace") as bf:
+                        bat_text = bf.read().replace("\r\n", "\n").replace("\n", "\r\n")
+                    zf.writestr(f"{ROOT_FOLDER}/{rel}", bat_text.encode("utf-8"))
+                else:
+                    zf.write(src, f"{ROOT_FOLDER}/{rel}")
                 file_count += 1
 
         # Clean overlay runtime files (strictly excludes overlay_pos.json)

@@ -34,6 +34,7 @@ from typing import Any
 from .db import CalendarDB
 from .od_recalc import compute_od_normalized_acc
 from .osu_reader import discover_static_osu_folders
+from .realm_reader import read_lazer_realm_mania_scores
 from .skill_rating import compute_accuracies, evaluate_ln_rc_secondary, evaluate_play_achievement
 from .thumb_cache import extract_bg_path_from_osu
 
@@ -1284,19 +1285,82 @@ class OsuHistoryImporter:
                 except Exception:
                     pass
 
+        # Read osu!lazer client.realm score database (recovers legacy stable-imported
+        # scores and any native scores whose .osr replay files are missing from files/).
+        realm_path = os.path.join(osu_dir, "client.realm")
+        if os.path.isfile(realm_path) and not os.path.isfile(osu_db_path):
+            if on_progress:
+                on_progress("reading_realm", "正在读取 client.realm 历史成绩…", 93, 100, 93)
+            sha_to_md5: dict[str, str] = {}
+            # Build sha256 -> md5 map from cached lazer files index (if present)
+            try:
+                if os.path.isfile(self.lazer_index_path):
+                    with open(self.lazer_index_path, "r", encoding="utf-8") as cf:
+                        loaded_idx = json.load(cf)
+                    for fn_sha, entry in ((loaded_idx.get("osu") if isinstance(loaded_idx, dict) else None) or {}).items():
+                        if isinstance(entry, dict) and entry.get("md5"):
+                            sha_to_md5[str(fn_sha).strip().lower()] = str(entry["md5"]).strip().lower()
+            except Exception:
+                pass
+            realm_res = read_lazer_realm_mania_scores(osu_dir, sha256_to_md5=sha_to_md5)
+            if realm_res.get("ok"):
+                for bm_md5, bm_meta in (realm_res.get("beatmap_meta") or {}).items():
+                    if bm_md5 not in by_md5:
+                        by_md5[bm_md5] = bm_meta
+                    else:
+                        # Backfill any missing title/artist/version/beatmap_id
+                        cur_m = by_md5[bm_md5]
+                        for k in ("title", "artist", "version", "creator", "beatmap_id"):
+                            if not cur_m.get(k) and bm_meta.get(k):
+                                cur_m[k] = bm_meta[k]
+                raw_scores.extend(realm_res.get("scores") or [])
+                db_info["realm_scores"] = int(realm_res.get("total_scores") or 0)
+                db_info["realm_legacy_count"] = int(realm_res.get("legacy_count") or 0)
+                db_info["realm_native_count"] = int(realm_res.get("native_count") or 0)
+            elif realm_res.get("error"):
+                db_info["realm_error"] = str(realm_res["error"])
+
         if on_progress:
             on_progress("dedup", "正在去重并匹配本地谱面…", osr_total_files, max(1, osr_total_files), 95)
 
-        # Deduplicate scores across scores.db + Data/r/*.osr + Replays/*.osr
-        # Preserve osr_path when a matching .osr replay exists alongside a scores.db entry.
+        # Deduplicate scores across scores.db + Data/r/*.osr + Replays/*.osr + client.realm
+        # Preserve osr_path, rate_override, and non-empty player_name when merging duplicates.
+        # Also match by normalized osr_path so a client.realm row whose deleted BeatmapInfo
+        # left beatmap_md5 empty merges cleanly with its physical .osr file (zero duplicates!).
         dedup: dict[str, dict[str, Any]] = {}
+        by_osr_path: dict[str, str] = {}
         for rec in raw_scores:
+            norm_osr = os.path.normcase(os.path.abspath(str(rec["osr_path"]))) if rec.get("osr_path") else ""
             fp = _score_fingerprint(rec)
-            if fp not in dedup:
+            # If this exact physical .osr file was already seen under a richer/different fingerprint
+            # (e.g. realm row with empty beatmap_md5 vs .osr header with real MD5), merge into it.
+            target_fp = fp if fp in dedup else (by_osr_path.get(norm_osr) if norm_osr else None)
+            if target_fp is None:
                 rec["fingerprint"] = fp
                 dedup[fp] = rec
-            elif rec.get("osr_path") and not dedup[fp].get("osr_path"):
-                dedup[fp]["osr_path"] = rec["osr_path"]
+                if norm_osr:
+                    by_osr_path[norm_osr] = fp
+            else:
+                existing = dedup[target_fp]
+                if rec.get("osr_path") and not existing.get("osr_path"):
+                    existing["osr_path"] = rec["osr_path"]
+                    by_osr_path[norm_osr] = target_fp
+                if rec.get("rate_override") is not None and existing.get("rate_override") is None:
+                    existing["rate_override"] = rec["rate_override"]
+                if not existing.get("player_name") and rec.get("player_name"):
+                    existing["player_name"] = rec["player_name"]
+                if not existing.get("beatmap_md5") and rec.get("beatmap_md5"):
+                    # Upgrade key to the real MD5 fingerprint so it matches future scans & DB rows
+                    new_fp = _score_fingerprint(
+                        {**existing, "beatmap_md5": rec["beatmap_md5"]}
+                    )
+                    existing["beatmap_md5"] = rec["beatmap_md5"]
+                    if new_fp != target_fp and new_fp not in dedup:
+                        dedup.pop(target_fp, None)
+                        existing["fingerprint"] = new_fp
+                        dedup[new_fp] = existing
+                        if norm_osr:
+                            by_osr_path[norm_osr] = new_fp
 
         scores = sorted(dedup.values(), key=lambda x: x["played_at"])
         self._last_scan_cache = (osu_dir, time.time(), db_info, scores, osr_total_files)
@@ -1453,6 +1517,8 @@ class OsuHistoryImporter:
             if path:
                 matched_local += 1
                 _, rate, _, _ = format_mods_bitmask(s["mods"])
+                if s.get("rate_override") is not None:
+                    rate = float(s["rate_override"])
                 uniq_pairs.add((md5, rate))
             else:
                 missing_local += 1
@@ -1473,6 +1539,10 @@ class OsuHistoryImporter:
             "osu_db_error": str(db_info.get("last_error") or ""),
             "scores_db_found": os.path.isfile(os.path.join(target_dir, "scores.db")),
             "scores_db_error": str(db_info.get("scores_db_error") or ""),
+            "realm_error": str(db_info.get("realm_error") or ""),
+            "realm_scores": int(db_info.get("realm_scores") or 0),
+            "realm_legacy_count": int(db_info.get("realm_legacy_count") or 0),
+            "realm_native_count": int(db_info.get("realm_native_count") or 0),
             "osr_total_files": osr_total_files,
             "mania_scores_total": len(scores),
             "detected_player": detected_player,
@@ -1672,7 +1742,9 @@ class OsuHistoryImporter:
                 md5 = rec["beatmap_md5"]
                 meta = by_md5.get(md5)
                 mods_str, rate, is_v2, od_flag = format_mods_bitmask(rec["mods"])
-                title = (meta or {}).get("title") or f"未知谱面 ({md5[:8]})"
+                if rec.get("rate_override") is not None:
+                    rate = float(rec["rate_override"])
+                title = (meta or {}).get("title") or f"未知谱面 ({(md5 or rec.get('beatmap_sha256') or 'unknown')[:8]})"
                 artist = (meta or {}).get("artist") or ""
                 version = (meta or {}).get("version") or "Unknown"
                 creator = (meta or {}).get("creator") or ""

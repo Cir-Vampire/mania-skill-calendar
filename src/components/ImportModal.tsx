@@ -30,6 +30,10 @@ interface ScanResult {
   osu_db_error?: string;
   scores_db_found?: boolean;
   scores_db_error?: string;
+  realm_error?: string;
+  realm_scores?: number;
+  realm_legacy_count?: number;
+  realm_native_count?: number;
   osr_total_files?: number;
   mania_scores_total?: number;
   detected_player?: string;
@@ -725,9 +729,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
                       ? `约 ${formatBytes((scan.unique_missing_maps || 0) * 35_000)}`
                       : '0 B (不下载)'}
                 </span>
+                {(scan.realm_legacy_count || 0) > 0 && (
+                  <span className="pill-tag" style={{ color: 'var(--lazer-cyan)' }}>
+                    client.realm 旧版成绩 {scan.realm_legacy_count} 条
+                  </span>
+                )}
               </div>
 
-              {(scan.osu_db_error || scan.scores_db_error) && (
+              {(scan.osu_db_error || scan.scores_db_error || scan.realm_error) && (
                 <div
                   style={{
                     padding: '8px 10px',
@@ -740,6 +749,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
                 >
                   {scan.osu_db_error && <div>osu!.db 解析异常：{scan.osu_db_error}</div>}
                   {scan.scores_db_error && <div>scores.db 解析异常：{scan.scores_db_error}</div>}
+                  {scan.realm_error && <div>client.realm 解析异常：{scan.realm_error}</div>}
                 </div>
               )}
 

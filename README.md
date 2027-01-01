@@ -87,6 +87,14 @@
 
 点击右上角 **「导入历史成绩」**，程序会自动定位本机 osu! 目录，读取 `osu!.db` / `scores.db` / `Data\r` 回放还原往期生涯巅峰，并支持自动下载完整 `.osz` 谱面到游戏 `Songs` 目录。
 
+**osu!lazer 专属：零依赖直读 `client.realm`**（`backend/realm_reader.py`，纯 Python 标准库）
+
+- 直接解析 `client.realm` 的 `Score` / `RealmUser` / `Beatmap` 表，读取**玩家名、6 项判定、总分、连击、时间戳、Mods（含 DT / HT 自定义倍速）**与真实谱面信息
+- 找回**从 stable 导入、没有 `.osr` 回放的旧版 Lazer 成绩**（修复大量成绩 / 玩家名缺失问题）
+- 磁盘上存在对应 `.osr` 时自动挂上 `osr_path` 走精确回放 OD 重判，没有则走高斯 OD 折算兜底
+- 与 `.osr` 回放按指纹 + 归一化路径双重去重，优先保留非空玩家名与 `.osr` 路径（实测 1,110 / 1,110 与 860 / 860 条逐字段零误差）
+- 若 osu!lazer 正在运行并锁住 `client.realm`，会在导入界面给出中文提示；建议先退出游戏再扫描
+
 ### 🚀 针对音游体验的性能优化
 
 - **只读零注入**：仅使用 `PROCESS_VM_READ | PROCESS_QUERY_INFORMATION` 只读句柄
@@ -104,7 +112,7 @@
 
 ### 方式一：下载 Release 压缩包（推荐）
 
-1. 前往本仓库的 **Releases** 页面，下载最新版 `ManiaSkillCalendar-v1.0.1-clean.zip`（解压后目录名为 `Mania生涯日历`）
+1. 前往本仓库的 **Releases** 页面，下载最新版 `ManiaSkillCalendar-v1.0.2-clean.zip`（解压后目录名为 `Mania生涯日历`）
 2. 解压到任意目录（请勿在压缩包内直接双击运行）
 3. 双击 **`启动Mania生涯日历.bat`**
 4. 程序会自动启动本地服务并在独立应用窗口中打开界面（默认 `http://127.0.0.1:8788`）
@@ -169,11 +177,14 @@ SQLite data/      HTTP API (8788) ──▶ React 前端 (dist/)
 ```text
 mania-skill-calendar/
 ├── 启动Mania生涯日历.bat      # Windows 一键启动器
+├── 打包Lazer成绩调试包.bat    # 一键打包 osu!lazer 调试数据（反馈 Bug 用）
 ├── serve.py                   # 本地 HTTP 服务 + 悬浮窗进程管理
+├── pack_lazer_scores.py       # osu!lazer 成绩 / client.realm 精简打包脚本（零依赖）
 ├── backend/                   # Python 后端
 │   ├── tracker_service.py     #   核心追踪服务（状态机、分析调度、日历写入）
 │   ├── osu_reader.py          #   osu!stable / lazer 只读内存读取（移植自 MMA）
-│   ├── osu_importer.py        #   本地历史成绩导入（osu!.db / scores.db / 回放）
+│   ├── osu_importer.py        #   本地历史成绩导入（osu!.db / scores.db / 回放 / client.realm）
+│   ├── realm_reader.py        #   osu!lazer client.realm 纯标准库只读解析器
 │   ├── scores_recovery.py     #   成绩数据库恢复
 │   ├── skill_rating.py        #   五键型段位认证与准度折算
 │   ├── od_recalc.py           #   OD 归一化准确率计算
@@ -184,6 +195,7 @@ mania-skill-calendar/
 │   └── components/            #   CalendarPanel / DayInspector / CareerPeaksRow 等
 ├── public/                    # 图标、字体、manifest
 ├── dist/                      # 预构建前端产物（随仓库分发）
+├── docs/screenshot.png        # 界面预览截图
 ├── overlay/                   # 原生 WPF 置顶悬浮窗（C# 源码 + 预编译 exe）
 ├── vendor/mma/                # 内置 MMA 难度 / 键型分析引擎（MIT）
 ├── offsets/                   # osu!stable / lazer 内存偏移表
@@ -193,6 +205,20 @@ mania-skill-calendar/
 ```
 
 ## 📝 更新日志
+
+### v1.0.2（2027-01-02）
+
+**osu!lazer 导入修复（重点）**
+
+- 🆕 **纯 Python 标准库直读 `client.realm`**：新增 [`backend/realm_reader.py`](backend/realm_reader.py)，零第三方依赖解析 Realm Core T-DB，按表头 `spec` 元数据动态解析列，修正外键 `Link = ObjKey + 1` 规则；完整读取 `Score` / `Ruleset` / `RealmUser` / `Beatmap` / `BeatmapMetadata`（玩家名、6 项判定、总分、连击、时间戳、Mods JSON 含 DT / HT 自定义倍速、缺失谱面的真实标题 / 曲师 / 难度名 / MD5）
+- 🔄 **找回旧版 Lazer 成绩**：此前 Lazer 模式只扫描 `files/` 与 `exports/` 中的 `.osr` 回放，导致从 stable 导入、没有回放文件的旧版成绩（以及部分原生成绩）完全看不到；现在自动合并 `client.realm` 中的 mania 成绩，并用 `lazer_files_index.json` 的 SHA-256 → MD5 映射补全谱面标识
+- 🧹 **增强去重**：按指纹 + 归一化 `osr_path` 合并记录，优先保留 `.osr` 路径、非空玩家名、真实 MD5 与自定义倍速（`rate_override`），避免同一成绩重复入库
+- 🖥️ **导入界面提示**：扫描标签栏显示 `client.realm 旧版成绩 N 条`，异常横幅显示 `client.realm` 解析错误（如游戏运行时锁库的中文提示）
+- 🧪 实测：朋友包 `1,110 / 1,110`、本机 `860 / 860` 条与 `.osr` 逐字段零误差；端到端扫描 8,346 条 mania 成绩（legacy 7,225 + native 1,121），`osr_path` 保留 1,110 条且 0 重复；本机 860 条全部匹配
+
+**新增排查工具**
+
+- 🛠️ 新增 **`打包Lazer成绩调试包.bat`** 与 [`pack_lazer_scores.py`](pack_lazer_scores.py)：一键把朋友的 osu!lazer 数据打包成几十 MB 的精简调试包（`client.realm` + 脱敏 `game.ini.sanitized` + `exports/` 与 `files/` 中的 mania `.osr` 回放 + `summary.json` 统计），用于反馈导入 Bug。自动跳过皮肤、歌曲音频、背景、视频、日志、`online.db` 与所有登录凭证（不会复制 `Token`、`.auth_startup`、`AuthNative.dll`）
 
 ### v1.0.1（2027-01-01）
 
@@ -211,11 +237,24 @@ mania-skill-calendar/
 
 - 🎉 首个公开发布版本：双倍速难度看板、五键型每日状态日历、4K / 6K / 7K 巅峰榜、原生 WPF 置顶悬浮窗、历史成绩导入
 
+## 🐞 遇到问题？一键打包 osu!lazer 调试数据
+
+如果导入 osu!lazer 成绩时出现玩家名缺失、成绩条数不对、谱面读不到等问题，可以让对方运行仓库 / 压缩包内的 **`打包Lazer成绩调试包.bat`**，把排查所需的最小数据打包发回：
+
+1. **先完全退出 osu!lazer**（避免 `client.realm` 正在写入导致损坏或被锁）
+2. 双击 `打包Lazer成绩调试包.bat`（或 `python pack_lazer_scores.py "E:\lazer"`），按提示确认目录，可选是否附带 `.osu` 谱面文本
+3. 同目录会生成 `lazer_scores_min_<时间戳>.zip`，把它发给我即可定位问题
+
+打包内容仅包括：`client.realm`、脱敏后的 `game.ini.sanitized`（只保留 `Username` / `Version` / `Ruleset` / `ReleaseStream` / `SaveUsername`，**不会包含 `Token` 等登录凭证**）、`exports/` 与 `files/` 中的 mania `.osr` 回放（可选 `.osu` 谱面文本）以及一份 `summary.json` 统计。**不会**复制皮肤、歌曲音频、背景图、视频、`logs/`、`online.db`、`.auth_startup`、`AuthNative.dll` 等大文件或敏感文件。
+
+> 注意：调试包里仍包含 `client.realm`（有玩家名与成绩记录）和回放文件，请只发给可信的人；排查完成后可将其删除。
+
 ## 🔐 隐私与安全
 
 - 所有个人数据仅保存在本机 `data/`（已加入 `.gitignore`），本仓库与 Release 压缩包均不包含任何个人战绩、谱面缓存、账号信息或窗口位置配置
 - 程序不联网上传任何数据；网络访问仅用于：下载缺失谱面的 `.osz`、读取本地 `127.0.0.1` 服务
 - 对 osu! 进程仅做只读内存读取，不注入、不修改内存、不伪造输入
+- 调试打包工具 `pack_lazer_scores.py` 仅在本地生成压缩包，不联网；`game.ini` 只导出白名单字段并剔除 `Token`
 
 ## 🙏 鸣谢与第三方声明
 
