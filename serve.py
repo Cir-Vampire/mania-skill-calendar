@@ -13,10 +13,12 @@ import http.server
 import json
 import mimetypes
 import os
+import re
 import socketserver
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -28,6 +30,7 @@ from backend.scores_recovery import recover_stable_scores_db
 from backend.skill_rating import SKILLSETS, SKILLSET_INFO, evaluate_play_achievement
 from backend.thumb_cache import get_or_create_thumbnail
 from backend.tracker_service import ManiaTrackerService
+from backend.version import APP_VERSION, GITHUB_LATEST_RELEASE_API, GITHUB_RELEASES_URL
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 WORKSPACE_ROOT = os.path.dirname(APP_DIR)
@@ -127,6 +130,96 @@ class AppContext:
         self.importer = OsuHistoryImporter(self.tracker.db, self.tracker, APP_DIR)
 
 
+# ---- GitHub latest-release check ----
+_UPDATE_CACHE_TTL_SEC = 600.0
+_UPDATE_CACHE_LOCK = threading.Lock()
+_UPDATE_CACHE: dict[str, Any] = {"data": None, "ts": 0.0}
+
+
+def _parse_version_tuple(version: str) -> tuple[int, ...]:
+    nums = [int(x) for x in re.findall(r"\d+", str(version or ""))[:4]]
+    return tuple(nums) if nums else (0,)
+
+
+def _fetch_latest_github_release() -> dict[str, Any]:
+    req = urllib.request.Request(
+        GITHUB_LATEST_RELEASE_API,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": f"ManiaSkillCalendar/{APP_VERSION}",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        raw = json.loads(resp.read().decode("utf-8", errors="replace"))
+    if not isinstance(raw, dict):
+        raise ValueError("Unexpected GitHub API response")
+    tag = str(raw.get("tag_name") or "").strip()
+    assets = []
+    for a in raw.get("assets") or []:
+        if not isinstance(a, dict):
+            continue
+        assets.append(
+            {
+                "name": str(a.get("name") or ""),
+                "size": int(a.get("size") or 0),
+                "download_url": str(a.get("browser_download_url") or ""),
+            }
+        )
+    return {
+        "tag_name": tag,
+        "latest_version": tag.lstrip("vV"),
+        "release_name": str(raw.get("name") or tag),
+        "release_url": str(raw.get("html_url") or GITHUB_RELEASES_URL),
+        "published_at": str(raw.get("published_at") or ""),
+        "notes": str(raw.get("body") or ""),
+        "assets": assets,
+    }
+
+
+def check_for_update(force: bool = False) -> dict[str, Any]:
+    """Compare APP_VERSION with the latest GitHub Release tag (cached for 10 minutes)."""
+    now = time.time()
+    with _UPDATE_CACHE_LOCK:
+        cached = _UPDATE_CACHE.get("data")
+        if (
+            not force
+            and isinstance(cached, dict)
+            and now - float(_UPDATE_CACHE.get("ts") or 0.0) < _UPDATE_CACHE_TTL_SEC
+        ):
+            out = dict(cached)
+            out["cached"] = True
+            return out
+    try:
+        rel = _fetch_latest_github_release()
+        current_t = _parse_version_tuple(APP_VERSION)
+        latest_t = _parse_version_tuple(rel["latest_version"])
+        has_update = latest_t > current_t
+        out: dict[str, Any] = {
+            "ok": True,
+            "current_version": APP_VERSION,
+            "has_update": has_update,
+            "is_latest": not has_update,
+            "checked_at": int(now),
+            "cached": False,
+            **rel,
+        }
+        with _UPDATE_CACHE_LOCK:
+            _UPDATE_CACHE["data"] = out
+            _UPDATE_CACHE["ts"] = now
+        return out
+    except Exception as exc:
+        return {
+            "ok": False,
+            "current_version": APP_VERSION,
+            "has_update": False,
+            "is_latest": False,
+            "error": f"无法连接 GitHub 检查更新：{exc}",
+            "release_url": GITHUB_RELEASES_URL,
+            "checked_at": int(now),
+            "cached": False,
+        }
+
+
 CTX: AppContext | None = None
 
 
@@ -215,7 +308,13 @@ class CalendarHTTPHandler(http.server.SimpleHTTPRequestHandler):
             st = CTX.tracker.db.get_settings()
             st["discovered_dirs"] = CTX.tracker.reader.get_discovered_dirs()
             st["overlay"] = CTX.overlay.status()
+            st["app_version"] = APP_VERSION
             self._send_json(st)
+            return
+
+        if path == "/api/update/check":
+            force = (qs.get("force") or ["0"])[0].strip().lower() in ("1", "true", "yes")
+            self._send_json(check_for_update(force=force))
             return
 
         if path == "/api/preview-maps":
@@ -280,6 +379,7 @@ class CalendarHTTPHandler(http.server.SimpleHTTPRequestHandler):
             if "overlay_click_through" in body:
                 CTX.overlay.click_through = bool(body["overlay_click_through"])
             updated["overlay"] = CTX.overlay.status()
+            updated["app_version"] = APP_VERSION
             self._send_json({"ok": True, "settings": updated})
             return
 

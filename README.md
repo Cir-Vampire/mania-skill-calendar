@@ -30,7 +30,7 @@
 
 ## 📖 这是什么？
 
-**Mania 生涯日历**是一个本地运行的 osu!mania 练习追踪工具。它在选歌时实时给出**当前倍速 + 原速**两套难度、星数与键型判断，在你进入谱面时切换到轻量置顶悬浮窗展示帧率无关的按键 / KPS / 密度曲线，并把每一局成绩按 **叠 / 切 / 技 / 乱 / 面** 五种键型自动归档到日历中，形成你专属的「每日最佳状态」与「4K / 6K / 7K 独立生涯巅峰榜」。
+**Mania 生涯日历**是一个本地运行的 osu!mania 练习追踪工具。它在选歌时实时给出**当前倍速 + 原速**两套难度、星数与键型判断，在你进入谱面时切换到轻量置顶悬浮窗展示帧率无关的按键 / KPS / 密度曲线，并把每一局成绩按 **叠 / 切 / 技 / 乱 / 面** 五种常规键型自动归档到日历中（**震 · Vibro** 谱面自动识别并独立计分），形成你专属的「每日最佳状态」与「4K / 6K / 7K 独立生涯巅峰榜」。
 
 - 🔒 **纯本地运行**：所有数据保存在程序目录的 SQLite 中，不上传任何服务器
 - 👁️ **只读内存读取**：仅使用只读句柄读取 osu!stable / osu!lazer 状态，零注入、零修改
@@ -48,26 +48,28 @@
   - Sunny 难度密度曲线
   - Etterna MinaCalc MSD 技能拆解
 
-### 🗂️ 五大键型自动识别
+### 🗂️ 五大键型 + Vibro 自动识别
 
 | 键型 | 英文 | 识别范围 |
 | --- | --- | --- |
 | **叠** | `Jack` | Chordjack / Speedjack / Longjacks / Minijacks（如 `Jack α`、`Jack β`） |
-| **切** | `Chord` | Jumpstream / Handstream / Jumptrill / Split Trill 多押切谱（如 `Chord α`） |
+| **切** | `Stream` | Jumpstream / Handstream / Jumptrill / Split Trill 多押切谱（如 `Stream α`） |
 | **技** | `Tech` | Technical 变奏 / 复合卡手技术谱（如 `Tech α`、`Tech 10`） |
-| **乱** | `Stream` | 高速单键楼梯 / 交互乱谱（如 `Stream α`） |
+| **乱** | `Speed` | 高速单键楼梯 / 交互乱谱（如 `Speed α`） |
 | **面** | `LN` | Long Note 长条 / 混合面谱，保留 MMA 原生等级标签（如 `LN 11`、`Hypersovae LN 16`） |
+| **震** | `Vibro` | 高速震动连打谱（如 `Vibro 10`）；三路自动检测（谱面标题 / 难度名关键词、MinaCalc `JackSpeed ÷ Overall` 比值、高 BPM Longjack 簇），按 **OD7 ScoreV1** 独立过段并单独计入 Vibro 巅峰，不计入常规五键型 |
 
 ### 🏅 ScoreV1 / ScoreV2 段位过关线与准度折算
 
 - **常规四键型（叠 / 切 / 技 / 乱）**：按 **ScoreV1 ≥ 96.0%** 认证为该谱面段位；`92.0% ~ 96.0%` 区间按准度平滑向下折算等效希腊段位（例如 Alpha 谱打出 95% 记为 `Jack α` 低小档）；更低或中途退出仅计入当日 PC
 - **面条键型（面 LN）**：按 **ScoreV2 ≥ 97.0%**（305 权重 MAX 计分）认证通过该 LN 段位；`93.0% ~ 97.0%` 自动折算等效 LN 等级；可在设置中开启「严格要求原生 ScoreV2 Mod」
+- **震动键型（震 Vibro）**：独立按 **OD7 + ScoreV1 ≥ 96.0%** 认证过段，单独计入 Vibro 巅峰榜，不与常规五键型混算
 
 ### 📅 生涯日历与巅峰榜
 
 - 每日按五种键型记录当日最佳成绩与 PC，形成可视化月历
 - **4K / 6K / 7K 独立巅峰榜**：按段位与折算记录排序，看到自己的每一小步成长
-- Vibro 谱面自动识别并隔离，避免污染常规叠键巅峰
+- **震 · Vibro** 谱面自动识别并隔离，按 OD7 ScoreV1 独立计入 Vibro 巅峰榜，避免污染常规五键型
 - 点击任意日期可查看当日详情；点击曲目可打开谱面抽屉查看难度拆解
 
 ### 🪟 原生置顶悬浮小窗（`OverlayHost.exe`）
@@ -86,6 +88,12 @@
 ### 📥 本地历史成绩一键导入
 
 点击右上角 **「导入历史成绩」**，程序会自动定位本机 osu! 目录，读取 `osu!.db`（谱面索引）/ `scores.db`（本地排行榜成绩）/ `Data\r\*.osr` 回放头 / `Replays` 还原往期生涯巅峰，并支持自动下载完整 `.osz` 谱面到游戏 `Songs` 目录。
+
+<p align="center">
+  <img src="docs/import-history.png" alt="本地历史成绩一键导入弹窗：osu!stable / osu!lazer 双客户端检测、恢复游戏内成绩 scores.db、找回并补下缺失谱面 .osz、重算旧成绩" width="640" />
+</p>
+
+<p align="center"><sub>本地历史成绩一键导入弹窗 · 支持恢复游戏内成绩（scores.db）与自动找回 / 补下缺失谱面（.osz）</sub></p>
 
 **osu!lazer 专属：零依赖直读 `client.realm`**（`backend/realm_reader.py`，纯 Python 标准库）
 
@@ -122,6 +130,12 @@
 - **只读零注入**：仅使用 `PROCESS_VM_READ | PROCESS_QUERY_INFORMATION` 只读句柄
 - **游玩静默省流模式**：进入 `play` 状态自动降频至 500ms 极简采样，暂停一切后台谱面分析与界面三角动效
 - **低优先级子进程 + SQLite 持久缓存**：MMA Node 计算进程运行于 `BELOW_NORMAL_PRIORITY_CLASS`，系统始终优先保障 `osu!.exe` 音频与帧率；每张谱面分析一次即落盘缓存，再次选歌耗时 `< 1 ms`
+
+### 🔄 检查 GitHub 最新 Release 版本
+
+- 界面右上角显示当前版本号（如 `v1.0.2`），启动后会静默检查一次 GitHub 最新 Release；也可点击版本号随时打开更新面板重新检查
+- 自动对比当前版本与最新 Release 标签：已是最新时提示「当前已是最新 Release 版本」；发现新版本时按钮高亮，面板内展示更新说明、安装包名称 / 体积与 **前往 GitHub 下载** 入口
+- 后端 `GET /api/update/check` 调用 GitHub 公共 Releases API（带 10 分钟缓存与超时保护），断网或失败时给出中文提示，不影响其他本地功能
 
 ## 🚀 快速开始
 
@@ -208,7 +222,8 @@ mania-skill-calendar/
 │   ├── osu_importer.py        #   本地历史成绩导入（osu!.db / scores.db / 回放 / client.realm）
 │   ├── realm_reader.py        #   osu!lazer client.realm 纯标准库只读解析器
 │   ├── scores_recovery.py     #   从 Data\r 回放恢复/重建 osu!stable scores.db
-│   ├── skill_rating.py        #   五键型段位认证与准度折算
+│   ├── skill_rating.py        #   五键型 + Vibro 段位认证与准度折算
+│   ├── version.py             #   当前版本号与 GitHub Release 检查
 │   ├── od_recalc.py           #   OD 归一化准确率计算
 │   ├── db.py                  #   SQLite 持久化（plays / daily_stats / analysis_cache / settings）
 │   ├── analyzer_worker.mjs    #   MMA 管线的 Node 常驻分析进程
@@ -218,6 +233,7 @@ mania-skill-calendar/
 ├── public/                    # 图标、字体、manifest
 ├── dist/                      # 预构建前端产物（随仓库分发）
 ├── docs/screenshot.png        # 界面预览截图
+├── docs/import-history.png    # 本地历史成绩导入弹窗截图
 ├── overlay/                   # 原生 WPF 置顶悬浮窗（C# 源码 + 预编译 exe）
 ├── vendor/mma/                # 内置 MMA 难度 / 键型分析引擎（MIT）
 ├── offsets/                   # osu!stable / lazer 内存偏移表
@@ -237,6 +253,12 @@ mania-skill-calendar/
 - 🧹 **增强去重**：按指纹 + 归一化 `osr_path` 合并记录，优先保留 `.osr` 路径、非空玩家名、真实 MD5 与自定义倍速（`rate_override`），避免同一成绩重复入库
 - 🖥️ **导入界面提示**：扫描标签栏显示 `client.realm 旧版成绩 N 条`，异常横幅显示 `client.realm` 解析错误（如游戏运行时锁库的中文提示）
 - 🧪 实测：朋友包 `1,110 / 1,110`、本机 `860 / 860` 条与 `.osr` 逐字段零误差；端到端扫描 8,346 条 mania 成绩（legacy 7,225 + native 1,121），`osr_path` 保留 1,110 条且 0 重复；本机 860 条全部匹配
+
+**其他更新**
+
+- 🔄 **新增 GitHub Release 版本检查**：右上角版本按钮可检查当前是否为 GitHub 最新 Release 版本，启动时自动静默检查一次；发现新版本时高亮提示并展示更新说明与下载入口（`backend/version.py` + `GET /api/update/check`）
+- 📝 **修正键型英文术语**：切 = `Stream`（Jumpstream / Handstream / Jumptrill / Split Trill 多押切谱），乱 = `Speed`（高速单键楼梯 / 交互乱谱）；并在「五大键型 + Vibro 自动识别」中补充独立键型 **震 · Vibro** 的三路检测与 OD7 计分说明
+- 🖼️ **README 新增导入弹窗截图**：在「本地历史成绩一键导入」章节展示恢复游戏内成绩（scores.db）与找回 / 补下缺失谱面（.osz）入口
 
 **新增排查工具**
 
@@ -274,7 +296,7 @@ mania-skill-calendar/
 ## 🔐 隐私与安全
 
 - 所有个人数据仅保存在本机 `data/`（已加入 `.gitignore`），本仓库与 Release 压缩包均不包含任何个人战绩、谱面缓存、账号信息或窗口位置配置
-- 程序不联网上传任何数据；网络访问仅用于：下载缺失谱面的 `.osz`、读取本地 `127.0.0.1` 服务
+- 程序不联网上传任何数据；网络访问仅用于：下载缺失谱面的 `.osz`、检查 GitHub 最新 Release（仅 GET 公共 API）、读取本地 `127.0.0.1` 服务
 - 对 osu! 进程仅做只读内存读取，不注入、不修改内存、不伪造输入
 - 调试打包工具 `pack_lazer_scores.py` 仅在本地生成压缩包，不联网；`game.ini` 只导出白名单字段并剔除 `Token`
 

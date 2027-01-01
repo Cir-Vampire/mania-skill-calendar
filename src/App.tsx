@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpCircle,
   Clock,
   Database,
   FolderSearch,
   Gamepad2,
   Layers2,
+  Loader2,
   Moon,
   Pin,
   PinOff,
+  RefreshCw,
   Settings,
   Sun,
 } from 'lucide-react';
@@ -19,6 +22,7 @@ import {
   KeyModeFilter,
   LivePayload,
   SkillsetKey,
+  UpdateCheckResponse,
   formatDurationZh,
 } from './types';
 import { LiveBanner } from './components/LiveBanner';
@@ -29,6 +33,7 @@ import { SongDrawerModal } from './components/SongDrawerModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ImportModal } from './components/ImportModal';
 import { CareerTopModal } from './components/CareerTopModal';
+import { UpdateModal } from './components/UpdateModal';
 
 const TRIANGLES = Array.from({ length: 22 }, (_, i) => ({
   id: i,
@@ -75,6 +80,10 @@ export const App: React.FC = () => {
   const [importOpen, setImportOpen] = useState<boolean>(false);
   const [topRankSkill, setTopRankSkill] = useState<SkillsetKey | null>(null);
 
+  const [updateOpen, setUpdateOpen] = useState<boolean>(false);
+  const [updateChecking, setUpdateChecking] = useState<boolean>(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResponse | null>(null);
+
   const lastSeqRef = useRef<number>(-1);
 
   useEffect(() => {
@@ -83,12 +92,48 @@ export const App: React.FC = () => {
 
   // Lock background page scroll whenever any modal is open so mouse wheel never scrolls behind!
   useEffect(() => {
-    const anyModal = drawerOpen || settingsOpen || importOpen || topRankSkill !== null;
+    const anyModal = drawerOpen || settingsOpen || importOpen || topRankSkill !== null || updateOpen;
     document.body.classList.toggle('modal-open', anyModal);
     return () => {
       document.body.classList.remove('modal-open');
     };
-  }, [drawerOpen, settingsOpen, importOpen, topRankSkill]);
+  }, [drawerOpen, settingsOpen, importOpen, topRankSkill, updateOpen]);
+
+  const checkUpdate = useCallback(async (force = false, silent = false) => {
+    if (!silent) setUpdateChecking(true);
+    try {
+      const res: UpdateCheckResponse = await fetch(`/api/update/check${force ? '?force=1' : ''}`).then((r) =>
+        r.json(),
+      );
+      setUpdateInfo(res);
+    } catch {
+      setUpdateInfo({
+        ok: false,
+        current_version: '',
+        has_update: false,
+        is_latest: false,
+        error: '检查更新请求失败，请确认本地服务正在运行后重试。',
+        checked_at: Math.floor(Date.now() / 1000),
+      });
+    } finally {
+      if (!silent) setUpdateChecking(false);
+    }
+  }, []);
+
+  // Silent background check once on startup (never blocks the UI)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      checkUpdate(false, true);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [checkUpdate]);
+
+  const handleOpenUpdate = useCallback(() => {
+    setUpdateOpen(true);
+    if (!updateInfo) {
+      checkUpdate(false);
+    }
+  }, [updateInfo, checkUpdate]);
 
   const handleChangeKeyMode = useCallback((mode: KeyModeFilter) => {
     setKeyMode(mode);
@@ -376,6 +421,30 @@ export const App: React.FC = () => {
 
             <button
               type="button"
+              className={`lazer-btn update-version-btn ${updateInfo?.has_update ? 'has-update' : ''}`}
+              onClick={handleOpenUpdate}
+              title={
+                updateInfo?.has_update
+                  ? `发现新版本 v${updateInfo.latest_version}，点击查看更新详情`
+                  : '点击检查当前是否为 GitHub 最新 Release 版本'
+              }
+            >
+              {updateChecking ? (
+                <Loader2 size={14} className="update-spin" />
+              ) : updateInfo?.has_update ? (
+                <ArrowUpCircle size={14} />
+              ) : (
+                <RefreshCw size={14} />
+              )}
+              {updateInfo?.has_update
+                ? `发现 v${updateInfo.latest_version}`
+                : settings?.app_version || updateInfo?.current_version
+                  ? `v${settings?.app_version || updateInfo?.current_version}`
+                  : '检查更新'}
+            </button>
+
+            <button
+              type="button"
               className="lazer-btn"
               onClick={handleToggleTheme}
               title="切换 osu!lazer 清新暗色 / 清新亮色主题"
@@ -497,6 +566,14 @@ export const App: React.FC = () => {
         initialKeyMode={keyMode}
         onClose={() => setTopRankSkill(null)}
         onJumpToDate={handleJumpToDate}
+      />
+
+      <UpdateModal
+        open={updateOpen}
+        checking={updateChecking}
+        info={updateInfo}
+        onRecheck={() => checkUpdate(true)}
+        onClose={() => setUpdateOpen(false)}
       />
     </div>
   );

@@ -327,11 +327,35 @@ export interface AppSettings {
   interp_slope_per_pct: number;
   min_completion_ratio: number;
   strict_ln_sv2: boolean;
+  app_version?: string;
   discovered_dirs?: {
     stable_game_dir?: string;
     stable_songs_dir?: string;
     lazer_files_dir?: string;
   };
+}
+
+export interface UpdateAsset {
+  name: string;
+  size: number;
+  download_url: string;
+}
+
+export interface UpdateCheckResponse {
+  ok: boolean;
+  current_version: string;
+  has_update?: boolean;
+  is_latest?: boolean;
+  latest_version?: string;
+  tag_name?: string;
+  release_name?: string;
+  release_url?: string;
+  published_at?: string;
+  notes?: string;
+  assets?: UpdateAsset[];
+  error?: string;
+  checked_at?: number;
+  cached?: boolean;
 }
 
 export interface PreviewMapEntry {

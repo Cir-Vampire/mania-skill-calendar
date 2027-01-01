@@ -2151,3 +2151,217 @@ body.modal-open {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(140, 152, 188, 0.48);
 }
+
+/* ---- GitHub Release Update Check ---- */
+.update-version-btn.has-update {
+  border-color: rgba(255, 102, 170, 0.65);
+  background: linear-gradient(135deg, rgba(255, 102, 170, 0.22), rgba(86, 204, 255, 0.18));
+  color: var(--text-primary);
+  box-shadow: 0 0 0 1px rgba(255, 102, 170, 0.18), 0 4px 16px rgba(255, 102, 170, 0.22);
+}
+
+.update-spin {
+  animation: updateSpin 0.9s linear infinite;
+}
+
+@keyframes updateSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.lazer-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.update-modal-panel {
+  max-width: 640px;
+}
+
+.update-version-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.update-version-chip {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-soft);
+}
+
+.update-version-chip span {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.update-version-chip strong {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.update-version-chip.is-new {
+  border-color: rgba(255, 102, 170, 0.5);
+  background: rgba(255, 102, 170, 0.1);
+}
+
+.update-version-chip.is-new strong {
+  color: var(--lazer-pink);
+}
+
+.update-arrow {
+  color: var(--text-muted);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.update-status-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-soft);
+  margin-bottom: 12px;
+}
+
+.update-status-card svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.update-status-card strong {
+  display: block;
+  font-size: 13.5px;
+  margin-bottom: 3px;
+}
+
+.update-status-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.update-status-card.neutral svg {
+  color: var(--lazer-cyan);
+}
+
+.update-status-card.latest {
+  border-color: rgba(60, 224, 184, 0.42);
+  background: rgba(60, 224, 184, 0.09);
+}
+
+.update-status-card.latest svg {
+  color: #3ce0b8;
+}
+
+.update-status-card.available {
+  border-color: rgba(255, 102, 170, 0.45);
+  background: rgba(255, 102, 170, 0.09);
+}
+
+.update-status-card.available svg {
+  color: var(--lazer-pink);
+}
+
+.update-status-card.error {
+  border-color: rgba(255, 122, 89, 0.5);
+  background: rgba(255, 122, 89, 0.1);
+}
+
+.update-status-card.error svg {
+  color: #ff7a59;
+}
+
+.update-asset-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  margin-bottom: 12px;
+}
+
+.update-asset-row span {
+  color: var(--text-muted);
+}
+
+.update-asset-row strong {
+  color: var(--text-primary);
+  word-break: break-all;
+}
+
+.update-asset-size {
+  margin-left: auto;
+  font-weight: 700;
+  color: var(--lazer-cyan) !important;
+}
+
+.update-notes-wrap {
+  margin-bottom: 12px;
+}
+
+.update-notes-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+
+.update-notes {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 220px;
+  overflow-y: auto;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-soft);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.update-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.update-actions-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.update-footnote {
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: right;
+}
