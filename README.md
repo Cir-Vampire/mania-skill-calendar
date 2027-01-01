@@ -85,7 +85,7 @@
 
 ### 📥 本地历史成绩一键导入
 
-点击右上角 **「导入历史成绩」**，程序会自动定位本机 osu! 目录，读取 `osu!.db` / `scores.db` / `Data\r` 回放还原往期生涯巅峰，并支持自动下载完整 `.osz` 谱面到游戏 `Songs` 目录。
+点击右上角 **「导入历史成绩」**，程序会自动定位本机 osu! 目录，读取 `osu!.db`（谱面索引）/ `scores.db`（本地排行榜成绩）/ `Data\r\*.osr` 回放头 / `Replays` 还原往期生涯巅峰，并支持自动下载完整 `.osz` 谱面到游戏 `Songs` 目录。
 
 **osu!lazer 专属：零依赖直读 `client.realm`**（`backend/realm_reader.py`，纯 Python 标准库）
 
@@ -94,6 +94,28 @@
 - 磁盘上存在对应 `.osr` 时自动挂上 `osr_path` 走精确回放 OD 重判，没有则走高斯 OD 折算兜底
 - 与 `.osr` 回放按指纹 + 归一化路径双重去重，优先保留非空玩家名与 `.osr` 路径（实测 1,110 / 1,110 与 860 / 860 条逐字段零误差）
 - 若 osu!lazer 正在运行并锁住 `client.realm`，会在导入界面给出中文提示；建议先退出游戏再扫描
+
+### 🩹 恢复游戏内成绩（重建 scores.db）
+
+当 osu!stable 的 `scores.db` 被清空或损坏、导致游戏内本地排行榜消失，但 `Data\r\*.osr` 回放文件还在时，可在导入弹窗点击 **「恢复游戏内成绩 (scores.db)」**（`backend/scores_recovery.py`）：
+
+- 先检查 osu!stable 当前**未运行**（避免退出时被游戏覆盖）
+- 自动创建带时间戳的备份 `scores.db.bak.<YYYYMMDD_HHMMSS>`
+- 合并现有 `scores.db` 与 `Data\r\*.osr` 中**全部有效回放头**（std / taiko / catch / mania 四种模式），去重后原子写回 `scores.db`
+- 完成后重新打开 osu!stable，即可看到全部本地排行榜与回放
+
+### 🎵 找回并自动下载以前打过的谱面
+
+导入历史成绩后，对于「有成绩记录但本地找不到谱面文件」的图，程序可根据成绩里的谱面信息自动把谱面补回来（会按需从多个镜像站下载，默认开启）：
+
+- **下载模式**（导入弹窗中可选择）：
+  - `下载完整 .osz`（默认）：下载含音频 + 背景 + `.osu` 的完整无视频谱面包
+  - `仅下载 .osu 文本`：只拉取 `.osu` 用于定级分析（约 20–50 KB），不往游戏目录写文件；之后可随时用 **「补下完整 .osz」** 升级
+  - `不下载`：只导入成绩，不联网
+- **osu!stable 模式**：把完整 `.osz` 按 `.osu` 内真实元数据解压到 `Songs\<sid> <Artist> - <Title>/`（并顺手修正旧版 `Unknown - 未知谱面` 文件夹名），进游戏按 F5 即可直接游玩
+- **osu!lazer 模式**：把完整 `.osz` 按 `data\lazer_osz\<sid> <Artist> - <Title>.osz` 保存，点弹窗内 **「打开 Lazer .osz 目录」** 全选拖进 osu!lazer 即可批量导入
+- **多镜像自动回退**：Sayobot → Nerinyan → Mino → osu.direct → Mino-Full，优先 no-video 版本，失败自动换下一个镜像
+- 已存在的谱面自动跳过；之前仅缓存了 `.osu` 文本的谱面可用 **「补下完整 .osz」** 一键升级为完整谱面
 
 ### 🚀 针对音游体验的性能优化
 
@@ -185,7 +207,7 @@ mania-skill-calendar/
 │   ├── osu_reader.py          #   osu!stable / lazer 只读内存读取（移植自 MMA）
 │   ├── osu_importer.py        #   本地历史成绩导入（osu!.db / scores.db / 回放 / client.realm）
 │   ├── realm_reader.py        #   osu!lazer client.realm 纯标准库只读解析器
-│   ├── scores_recovery.py     #   成绩数据库恢复
+│   ├── scores_recovery.py     #   从 Data\r 回放恢复/重建 osu!stable scores.db
 │   ├── skill_rating.py        #   五键型段位认证与准度折算
 │   ├── od_recalc.py           #   OD 归一化准确率计算
 │   ├── db.py                  #   SQLite 持久化（plays / daily_stats / analysis_cache / settings）
