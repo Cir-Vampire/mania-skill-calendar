@@ -14,14 +14,17 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 import urllib.request
 import webbrowser
+import zipfile
 from typing import Any
 
 from backend.od_recalc import compute_od_normalized_acc
@@ -104,8 +107,13 @@ class OverlayManager:
             if self._proc is not None and self._proc.poll() is None:
                 try:
                     self._proc.terminate()
+                    self._proc.wait(timeout=3)
                 except Exception:
-                    pass
+                    try:
+                        self._proc.kill()
+                        self._proc.wait(timeout=2)
+                    except Exception:
+                        pass
             self._proc = None
 
     def toggle(self) -> bool:
@@ -201,6 +209,7 @@ def check_for_update(force: bool = False) -> dict[str, Any]:
             "is_latest": not has_update,
             "checked_at": int(now),
             "cached": False,
+            "auto_update_mode": _detect_update_mode(),
             **rel,
         }
         with _UPDATE_CACHE_LOCK:
@@ -217,7 +226,435 @@ def check_for_update(force: bool = False) -> dict[str, Any]:
             "release_url": GITHUB_RELEASES_URL,
             "checked_at": int(now),
             "cached": False,
+            "auto_update_mode": _detect_update_mode(),
         }
+
+
+# ---- In-app local updater (git fast-forward for repo checkouts, release ZIP otherwise) ----
+_UPDATE_APPLY_LOCK = threading.RLock()
+_UPDATE_APPLY_STATE: dict[str, Any] = {
+    "phase": "idle",
+    "progress": 0,
+    "message": "",
+    "error": "",
+    "target_version": "",
+    "mode": "",
+    "started_at": 0.0,
+}
+_UPDATE_ACTIVE_PHASES = ("checking", "downloading", "installing", "restarting")
+
+_UPDATE_MANAGED_DIRS = ("backend", "dist", "vendor", "offsets", "overlay")
+_UPDATE_MANAGED_FILES = (
+    "serve.py",
+    "pack_lazer_scores.py",
+    "打包Lazer成绩调试包.bat",
+    "启动Mania生涯日历.bat",
+    "使用说明.txt",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "README.md",
+)
+_UPDATE_SKIP_DIR_NAMES = {"__pycache__", "node_modules", "data", ".git", ".vite"}
+_UPDATE_SKIP_FILES = {"overlay_pos.json", "stable_anchors_cache.json"}
+_UPDATE_SKIP_EXTS = {".pyc", ".pyo", ".pyd", ".db", ".db-wal", ".db-shm", ".log", ".tmp", ".bak"}
+
+_RESTART_HELPER_SRC = r'''import os
+import subprocess
+import sys
+import time
+
+parent_pid = int(sys.argv[1])
+app_dir = sys.argv[2]
+port = sys.argv[3]
+no_browser = sys.argv[4] == "1"
+
+try:
+    os.remove(__file__)
+except Exception:
+    pass
+
+
+def alive(pid):
+    if os.name == "nt":
+        import ctypes
+
+        k = ctypes.windll.kernel32
+        k.OpenProcess.restype = ctypes.c_void_p
+        k.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        k.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+        k.GetExitCodeProcess.restype = ctypes.c_int
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
+        k.CloseHandle.restype = ctypes.c_int
+        h = k.OpenProcess(0x1000, 0, pid)
+        if not h:
+            return False
+        code = ctypes.c_uint32()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return bool(ok) and code.value == 259
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+deadline = time.time() + 25.0
+while time.time() < deadline and alive(parent_pid):
+    time.sleep(0.1)
+time.sleep(0.4)
+
+cmd = [sys.executable, os.path.join(app_dir, "serve.py"), "--port", str(port)]
+if no_browser:
+    cmd.append("--no-browser")
+creationflags = 0x00000010 if os.name == "nt" else 0  # CREATE_NEW_CONSOLE
+subprocess.Popen(cmd, cwd=app_dir, creationflags=creationflags, close_fds=True)
+'''
+
+
+def _detect_update_mode() -> str:
+    """Return 'git' when running inside a Git checkout with git available, else 'zip'."""
+    if os.path.isdir(os.path.join(APP_DIR, ".git")) and shutil.which("git"):
+        return "git"
+    return "zip"
+
+
+def _get_apply_state() -> dict[str, Any]:
+    with _UPDATE_APPLY_LOCK:
+        return dict(_UPDATE_APPLY_STATE)
+
+
+def _set_apply_state(**patch: Any) -> None:
+    with _UPDATE_APPLY_LOCK:
+        _UPDATE_APPLY_STATE.update(patch)
+
+
+def _read_app_version_from(path: str) -> str:
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return ""
+    m = re.search(r'APP_VERSION\s*=\s*["\']([^"\']+)["\']', text)
+    return m.group(1).strip() if m else ""
+
+
+def _is_managed_update_rel(rel: str) -> bool:
+    parts = rel.split("/")
+    if len(parts) < 2:
+        return len(parts) == 1 and parts[0] in _UPDATE_MANAGED_FILES
+    if parts[0] not in _UPDATE_MANAGED_DIRS:
+        return False
+    if any(p in _UPDATE_SKIP_DIR_NAMES for p in parts[:-1]):
+        return False
+    if parts[-1] in _UPDATE_SKIP_FILES:
+        return False
+    _, ext = os.path.splitext(parts[-1].lower())
+    return ext not in _UPDATE_SKIP_EXTS
+
+
+def _normalize_zip_rel(name: str) -> str | None:
+    rel = name.replace("\\", "/")
+    while rel.startswith("./"):
+        rel = rel[2:]
+    parts = [p for p in rel.split("/") if p]
+    if not parts:
+        return None
+    if any(p in (".", "..") or ":" in p for p in parts):
+        return None
+    if parts[0] == "__MACOSX":
+        return None
+    return "/".join(parts)
+
+
+def _replace_file(src: str, dst: str) -> None:
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    tmp_dst = dst + ".updating"
+    shutil.copy2(src, tmp_dst)
+    last_err: Exception | None = None
+    for _ in range(20):
+        try:
+            os.replace(tmp_dst, dst)
+            return
+        except PermissionError as exc:
+            last_err = exc
+            time.sleep(0.2)
+    try:
+        os.remove(tmp_dst)
+    except OSError:
+        pass
+    raise RuntimeError(f"无法替换文件 {os.path.relpath(dst, APP_DIR)}（文件可能正被占用）：{last_err}")
+
+
+def _apply_zip_update(zip_path: str, work_dir: str) -> str:
+    staging = os.path.join(work_dir, "staging")
+    os.makedirs(staging, exist_ok=True)
+    entries: list[tuple[zipfile.ZipInfo, str]] = []
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        total_uncompressed = 0
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            rel = _normalize_zip_rel(info.filename)
+            if not rel:
+                continue
+            total_uncompressed += int(info.file_size or 0)
+            if total_uncompressed > 600 * 1024 * 1024 or len(entries) > 30000:
+                raise RuntimeError("Release 压缩包内容异常（体积或文件数超出限制），已取消更新")
+            entries.append((info, rel))
+
+    # Strip the single top-level folder used by the release ZIP (e.g. "Mania生涯日历/")
+    roots = {rel.split("/")[0] for _, rel in entries if "/" in rel}
+    strip_root = ""
+    if len(roots) == 1:
+        only_root = next(iter(roots))
+        if (
+            only_root not in _UPDATE_MANAGED_DIRS
+            and only_root not in _UPDATE_MANAGED_FILES
+        ):
+            strip_root = only_root + "/"
+
+    payload: list[str] = []
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info, rel in entries:
+            if strip_root:
+                if not rel.startswith(strip_root):
+                    continue
+                rel = rel[len(strip_root):]
+            if not _is_managed_update_rel(rel):
+                continue
+            dest = os.path.join(staging, *rel.split("/"))
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with zf.open(info, "r") as src_f, open(dest, "wb") as dst_f:
+                shutil.copyfileobj(src_f, dst_f, length=256 * 1024)
+            payload.append(rel)
+
+    if "serve.py" not in payload or "dist/index.html" not in payload:
+        raise RuntimeError("Release 压缩包缺少 serve.py 或 dist/index.html，无法更新")
+
+    staged_version = _read_app_version_from(os.path.join(staging, "backend", "version.py"))
+    if not staged_version:
+        raise RuntimeError("Release 压缩包缺少有效的 backend/version.py，已取消更新")
+    if _parse_version_tuple(staged_version) <= _parse_version_tuple(APP_VERSION):
+        raise RuntimeError(
+            f"压缩包内版本 v{staged_version} 不高于当前版本 v{APP_VERSION}，已取消更新"
+        )
+
+    # Stop the native overlay first so OverlayHost.exe is not locked on Windows
+    was_overlay = CTX.overlay.is_running() if CTX is not None else False
+    if CTX is not None:
+        CTX.overlay.close()
+
+    try:
+        for rel in payload:
+            _replace_file(os.path.join(staging, *rel.split("/")), os.path.join(APP_DIR, *rel.split("/")))
+
+        # Remove stale files in managed dist/ (e.g. old hashed JS/CSS bundles)
+        new_dist_files = {rel for rel in payload if rel.startswith("dist/")}
+        dist_root = os.path.join(APP_DIR, "dist")
+        if os.path.isdir(dist_root):
+            for root, dirs, files in os.walk(dist_root, topdown=False):
+                for fn in files:
+                    full = os.path.join(root, fn)
+                    rel = os.path.relpath(full, APP_DIR).replace("\\", "/")
+                    if rel not in new_dist_files:
+                        try:
+                            os.remove(full)
+                        except OSError:
+                            pass
+                for dn in dirs:
+                    dpath = os.path.join(root, dn)
+                    try:
+                        if not os.listdir(dpath):
+                            os.rmdir(dpath)
+                    except OSError:
+                        pass
+    except Exception:
+        if was_overlay and CTX is not None:
+            try:
+                CTX.overlay.open()
+            except Exception:
+                pass
+        raise
+
+    return staged_version
+
+
+def _apply_git_update() -> tuple[str, str]:
+    git = shutil.which("git")
+    if not git:
+        raise RuntimeError("未检测到 git 命令，无法通过 Git 拉取更新")
+    if not os.path.isdir(os.path.join(APP_DIR, ".git")):
+        raise RuntimeError("当前目录不是 Git 仓库")
+
+    def run_git(args: list[str], timeout: float = 120.0) -> str:
+        res = subprocess.run(
+            [git, *args],
+            cwd=APP_DIR,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        if res.returncode != 0:
+            msg = (res.stderr or res.stdout or "").strip()
+            raise RuntimeError(f"git {' '.join(args)} 失败：{msg or res.returncode}")
+        return (res.stdout or "").strip()
+
+    branch = run_git(["rev-parse", "--abbrev-ref", "HEAD"])
+    if branch != "main":
+        raise RuntimeError(f"当前位于分支 {branch}，仅支持在 main 分支一键更新")
+    dirty = run_git(["status", "--porcelain", "--untracked-files=no"])
+    if dirty:
+        raise RuntimeError("Git 工作区有未提交的修改，请先提交或暂存后再使用一键更新（或手动下载 Release）")
+
+    was_overlay = CTX.overlay.is_running() if CTX is not None else False
+    if CTX is not None:
+        CTX.overlay.close()
+    try:
+        _set_apply_state(phase="downloading", progress=0, message="正在从 GitHub 拉取最新提交…", mode="git")
+        run_git(["fetch", "origin", "main"], timeout=180.0)
+        _set_apply_state(phase="installing", message="正在快进合并 origin/main…")
+        merge_out = run_git(["merge", "--ff-only", "FETCH_HEAD"])
+    except Exception:
+        if was_overlay and CTX is not None:
+            try:
+                CTX.overlay.open()
+            except Exception:
+                pass
+        raise
+
+    new_version = _read_app_version_from(os.path.join(APP_DIR, "backend", "version.py"))
+    if not new_version:
+        raise RuntimeError("拉取后无法读取 backend/version.py，请手动检查更新结果")
+    if _parse_version_tuple(new_version) <= _parse_version_tuple(APP_VERSION):
+        raise RuntimeError(f"拉取后版本仍为 v{new_version}（{merge_out or '已是最新'}），请稍后重试或手动下载 Release")
+    return new_version, merge_out
+
+
+def _pick_release_zip_asset(info: dict[str, Any]) -> dict[str, Any]:
+    assets = info.get("assets") or []
+    zips = [
+        a
+        for a in assets
+        if isinstance(a, dict)
+        and str(a.get("name") or "").lower().endswith(".zip")
+        and str(a.get("download_url") or "")
+    ]
+    if not zips:
+        raise RuntimeError("该 Release 没有附带 .zip 安装包，无法本地更新")
+    for a in zips:
+        name = str(a.get("name") or "").lower()
+        if "clean" in name or "manianskillcalendar" in name:
+            return a
+    return zips[0]
+
+
+def _download_release_zip(info: dict[str, Any], work_dir: str) -> str:
+    asset = _pick_release_zip_asset(info)
+    url = str(asset.get("download_url") or "")
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not (
+        host == "github.com"
+        or host.endswith(".github.com")
+        or host.endswith(".githubusercontent.com")
+    ):
+        raise RuntimeError("下载地址不在 GitHub 域名下，已拒绝更新")
+    dest = os.path.join(work_dir, "release.zip")
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": f"ManiaSkillCalendar/{APP_VERSION}",
+            "Accept": "application/octet-stream",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
+        total = int(resp.headers.get("Content-Length") or 0) or int(asset.get("size") or 0)
+        got = 0
+        while True:
+            chunk = resp.read(256 * 1024)
+            if not chunk:
+                break
+            out.write(chunk)
+            got += len(chunk)
+            if total > 0:
+                pct = max(0, min(100, int(got * 100 / total)))
+                _set_apply_state(progress=pct, message=f"正在下载 Release 安装包… {pct}%")
+    return dest
+
+
+def _spawn_restart_helper() -> None:
+    fd, helper_path = tempfile.mkstemp(prefix="mania_restart_", suffix=".py")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(_RESTART_HELPER_SRC)
+    flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+    subprocess.Popen(
+        [sys.executable, helper_path, str(os.getpid()), APP_DIR, str(CTX.port if CTX is not None else DEFAULT_PORT), "1"],
+        cwd=tempfile.gettempdir(),
+        creationflags=flags,
+        close_fds=True,
+    )
+
+
+def _shutdown_for_restart() -> None:
+    time.sleep(0.8)
+    try:
+        if CTX is not None:
+            CTX.overlay.close()
+    except Exception:
+        pass
+    try:
+        if CTX is not None:
+            CTX.tracker.stop()
+    except Exception:
+        pass
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    os._exit(0)
+
+
+def _run_update_job() -> None:
+    work_dir = ""
+    try:
+        _set_apply_state(phase="checking", progress=0, message="正在获取 GitHub 最新 Release…", error="")
+        info = check_for_update(force=True)
+        if not info.get("ok"):
+            raise RuntimeError(str(info.get("error") or "检查更新失败"))
+        if not info.get("has_update"):
+            raise RuntimeError("当前已是最新版本，无需更新")
+
+        mode = _detect_update_mode()
+        if mode == "git":
+            _set_apply_state(mode="git")
+            target_version, _ = _apply_git_update()
+        else:
+            _set_apply_state(mode="zip")
+            work_dir = tempfile.mkdtemp(prefix="mania_update_")
+            _set_apply_state(phase="downloading", progress=0, message="正在下载 Release 安装包…")
+            zip_path = _download_release_zip(info, work_dir)
+            _set_apply_state(phase="installing", progress=100, message="正在校验并安装更新文件…")
+            target_version = _apply_zip_update(zip_path, work_dir)
+
+        _set_apply_state(
+            phase="restarting",
+            progress=100,
+            message=f"已更新到 v{target_version}，正在重启本地服务…",
+            target_version=target_version,
+            mode=mode,
+        )
+        _spawn_restart_helper()
+        threading.Thread(target=_shutdown_for_restart, daemon=True, name="update-restart").start()
+    except Exception as exc:
+        _set_apply_state(phase="error", error=str(exc), message="")
+    finally:
+        if work_dir:
+            try:
+                shutil.rmtree(work_dir, ignore_errors=True)
+            except Exception:
+                pass
 
 
 CTX: AppContext | None = None
@@ -317,6 +754,10 @@ class CalendarHTTPHandler(http.server.SimpleHTTPRequestHandler):
             self._send_json(check_for_update(force=force))
             return
 
+        if path == "/api/update/apply/status":
+            self._send_json({"ok": True, **_get_apply_state()})
+            return
+
         if path == "/api/preview-maps":
             q = (qs.get("q") or [""])[0]
             limit = min(200, max(10, int((qs.get("limit") or ["80"])[0])))
@@ -401,6 +842,30 @@ class CalendarHTTPHandler(http.server.SimpleHTTPRequestHandler):
                 CTX.overlay.click_through = bool(body.get("value", False))
                 CTX.tracker.db.update_settings({"overlay_click_through": CTX.overlay.click_through})
             self._send_json({"ok": True, "overlay": CTX.overlay.status()})
+            return
+
+        if path == "/api/update/apply":
+            with _UPDATE_APPLY_LOCK:
+                phase = str(_UPDATE_APPLY_STATE.get("phase") or "idle")
+                if phase in _UPDATE_ACTIVE_PHASES:
+                    self._send_json({"ok": True, "already_running": True, "state": _get_apply_state()})
+                    return
+                mode = _detect_update_mode()
+                _UPDATE_APPLY_STATE.clear()
+                _UPDATE_APPLY_STATE.update(
+                    {
+                        "phase": "checking",
+                        "progress": 0,
+                        "message": "正在准备更新…",
+                        "error": "",
+                        "target_version": "",
+                        "mode": mode,
+                        "started_at": time.time(),
+                    }
+                )
+                state = _get_apply_state()
+            threading.Thread(target=_run_update_job, daemon=True, name="update-apply").start()
+            self._send_json({"ok": True, "already_running": False, "mode": mode, "state": state})
             return
 
         if path == "/api/preview-select":

@@ -436,11 +436,9 @@ export const App: React.FC = () => {
               ) : (
                 <RefreshCw size={14} />
               )}
-              {updateInfo?.has_update
-                ? `发现 v${updateInfo.latest_version}`
-                : settings?.app_version || updateInfo?.current_version
-                  ? `v${settings?.app_version || updateInfo?.current_version}`
-                  : '检查更新'}
+              {settings?.app_version || updateInfo?.current_version
+                ? `v${settings?.app_version || updateInfo?.current_version}`
+                : '检查更新'}
             </button>
 
             <button

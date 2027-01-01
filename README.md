@@ -134,8 +134,12 @@
 ### 🔄 检查 GitHub 最新 Release 版本
 
 - 界面右上角显示当前版本号（如 `v1.0.3`），启动后会静默检查一次 GitHub 最新 Release；也可点击版本号随时打开更新面板重新检查
-- 自动对比当前版本与最新 Release 标签：已是最新时提示「当前已是最新 Release 版本」；发现新版本时按钮高亮，面板内展示更新说明、安装包名称 / 体积与 **前往 GitHub 下载** 入口
-- 后端 `GET /api/update/check` 调用 GitHub 公共 Releases API（带 10 分钟缓存与超时保护），断网或失败时给出中文提示，不影响其他本地功能
+- 自动对比当前版本与最新 Release 标签：已是最新时提示「当前已是最新 Release 版本」；发现新版本时按钮高亮，面板内展示更新说明、安装包名称 / 体积与 **一键本地更新** 入口
+- **一键本地更新**：无需打开浏览器手动下载 ZIP，点击「一键本地更新到 vX」即可由本地后端自动完成安装并重启服务（页面会自动刷新到新版本）：
+  - Release 分享版（无 `.git` 目录）：下载 Release ZIP 到临时目录，校验版本后仅替换程序文件（`serve.py`、`backend/`、`dist/`、`vendor/`、`offsets/`、`overlay/` 等），**不会触碰 `data/` 个人数据与 `overlay/overlay_pos.json`**，随后自动重启本地服务
+  - Git 仓库版（存在 `.git` 目录）：在 `main` 分支工作区干净时通过 `git fetch` + `git merge --ff-only` 快进拉取，再自动重启本地服务；若工作区有未提交修改会提示先提交/暂存（不会强制覆盖本地改动）
+  - 更新进度通过 `GET /api/update/apply/status` 轮询展示（下载中 / 安装中 / 服务重启中），失败时保留原程序并给出中文原因；仍保留「浏览器下载」与 Releases 页面入口作为备用
+- 后端 `GET /api/update/check` 调用 GitHub 公共 Releases API（带 10 分钟缓存与超时保护），断网或失败时给出中文提示，不影响其他本地功能；`POST /api/update/apply` 用于触发本地更新
 
 ## 🚀 快速开始
 
@@ -308,7 +312,7 @@ mania-skill-calendar/
 ## 🔐 隐私与安全
 
 - 所有个人数据仅保存在本机 `data/`（已加入 `.gitignore`），本仓库与 Release 压缩包均不包含任何个人战绩、谱面缓存、账号信息或窗口位置配置
-- 程序不联网上传任何数据；网络访问仅用于：下载缺失谱面的 `.osz`、检查 GitHub 最新 Release（仅 GET 公共 API）、读取本地 `127.0.0.1` 服务
+- 程序不联网上传任何数据；网络访问仅用于：下载缺失谱面的 `.osz`、检查 GitHub 最新 Release（GET 公共 API）、一键本地更新时下载 Release ZIP 或 `git fetch`、读取本地 `127.0.0.1` 服务
 - 对 osu! 进程仅做只读内存读取，不注入、不修改内存、不伪造输入
 - 调试打包工具 `pack_lazer_scores.py` 仅在本地生成压缩包，不联网；`game.ini` 只导出白名单字段并剔除 `Token`
 

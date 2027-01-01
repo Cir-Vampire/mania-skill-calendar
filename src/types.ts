@@ -356,6 +356,19 @@ export interface UpdateCheckResponse {
   error?: string;
   checked_at?: number;
   cached?: boolean;
+  auto_update_mode?: 'git' | 'zip';
+}
+
+export interface UpdateApplyState {
+  ok?: boolean;
+  phase: 'idle' | 'checking' | 'downloading' | 'installing' | 'restarting' | 'error' | string;
+  progress?: number;
+  message?: string;
+  error?: string;
+  target_version?: string;
+  mode?: 'git' | 'zip' | string;
+  already_running?: boolean;
+  state?: UpdateApplyState;
 }
 
 export interface PreviewMapEntry {
