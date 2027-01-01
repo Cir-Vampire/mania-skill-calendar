@@ -196,6 +196,77 @@ kernel32.QueryFullProcessImageNameW.argtypes = [
 kernel32.QueryFullProcessImageNameW.restype = wt.BOOL
 
 
+class VS_FIXEDFILEINFO(ctypes.Structure):
+    _fields_ = [
+        ("dwSignature", wt.DWORD),
+        ("dwStrucVersion", wt.DWORD),
+        ("dwFileVersionMS", wt.DWORD),
+        ("dwFileVersionLS", wt.DWORD),
+        ("dwProductVersionMS", wt.DWORD),
+        ("dwProductVersionLS", wt.DWORD),
+        ("dwFileFlagsMask", wt.DWORD),
+        ("dwFileFlags", wt.DWORD),
+        ("dwFileOS", wt.DWORD),
+        ("dwFileType", wt.DWORD),
+        ("dwFileSubtype", wt.DWORD),
+        ("dwFileDateMS", wt.DWORD),
+        ("dwFileDateLS", wt.DWORD),
+    ]
+
+
+def read_pe_file_version(path: str) -> str:
+    """Read the Windows PE FileVersion resource (e.g. lazer '2026.1231.0.0')."""
+    if not path or not os.path.isfile(path):
+        return ""
+    try:
+        version = ctypes.WinDLL("version", use_last_error=True)
+        version.GetFileVersionInfoSizeW.argtypes = [wt.LPCWSTR, ctypes.POINTER(wt.DWORD)]
+        version.GetFileVersionInfoSizeW.restype = wt.DWORD
+        version.GetFileVersionInfoW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.c_void_p]
+        version.GetFileVersionInfoW.restype = wt.BOOL
+        version.VerQueryValueW.argtypes = [
+            ctypes.c_void_p,
+            wt.LPCWSTR,
+            ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(wt.UINT),
+        ]
+        version.VerQueryValueW.restype = wt.BOOL
+
+        handle = wt.DWORD(0)
+        size = version.GetFileVersionInfoSizeW(path, ctypes.byref(handle))
+        if not size:
+            return ""
+        buf = ctypes.create_string_buffer(size)
+        if not version.GetFileVersionInfoW(path, 0, size, buf):
+            return ""
+        ptr = ctypes.c_void_p()
+        length = wt.UINT(0)
+        if not version.VerQueryValueW(buf, "\\", ctypes.byref(ptr), ctypes.byref(length)):
+            return ""
+        if not ptr.value or length.value < ctypes.sizeof(VS_FIXEDFILEINFO):
+            return ""
+        info = ctypes.cast(ptr, ctypes.POINTER(VS_FIXEDFILEINFO)).contents
+        if info.dwSignature != 0xFEEF04BD:
+            return ""
+        parts = [
+            info.dwFileVersionMS >> 16,
+            info.dwFileVersionMS & 0xFFFF,
+            info.dwFileVersionLS >> 16,
+            info.dwFileVersionLS & 0xFFFF,
+        ]
+        return ".".join(str(p) for p in parts)
+    except Exception:
+        return ""
+
+
+def lazer_version_key(version: Any) -> tuple[int, ...]:
+    """Normalize a lazer version string ('2026.1231.0.0' / '2026.1231.0') to a comparable tuple."""
+    nums = [int(x) for x in re.findall(r"\d+", str(version or ""))]
+    while len(nums) > 1 and nums[-1] == 0:
+        nums.pop()
+    return tuple(nums)
+
+
 def decode_mods_bitmask(mask: int) -> dict[str, Any]:
     codes: list[str] = []
     for code, bit in MOD_BIT_FLAGS:
@@ -1813,26 +1884,61 @@ class OsuReader:
         else:
             self.lazer_files_dir = discover_static_osu_folders().get("lazer_files_dir") or ""
 
-        # Gather all candidate Lazer offset JSON tables (newest first)
-        cand_dirs = []
+        # Gather all candidate Lazer offset JSON tables.
+        # Prefer the table whose lazer_version matches the running osu!.exe, then newest version.
+        # Bundled tables are read first so an official bundled table wins over stale copies left
+        # in %APPDATA%\ManiaMapAnalyser (which previously shadowed newer bundled tables and made
+        # the reader resolve screen RIDs with an outdated typedef map).
+        cand_dirs = [os.path.join(self.offsets_dir, "lazer")]
         appdata = os.environ.get("APPDATA", "")
         if appdata:
             cand_dirs.append(os.path.join(appdata, "ManiaMapAnalyser", "offsets", "lazer"))
-        cand_dirs.append(os.path.join(self.offsets_dir, "lazer"))
 
-        tables: list[dict[str, Any]] = []
+        tables: list[tuple[tuple[int, ...], dict[str, Any]]] = []
+        seen_versions: set[tuple[int, ...]] = set()
         for d in cand_dirs:
             if os.path.isdir(d):
                 for jp in sorted(glob.glob(os.path.join(d, "*.json")), reverse=True):
                     try:
                         with open(jp, "r", encoding="utf-8") as f:
                             t = json.load(f)
-                        if isinstance(t, dict) and t.get("types"):
-                            tables.append(t)
+                        if not (isinstance(t, dict) and t.get("types")):
+                            continue
+                        vkey = lazer_version_key(t.get("lazer_version"))
+                        if vkey:
+                            if vkey in seen_versions:
+                                continue
+                            seen_versions.add(vkey)
+                        tables.append((vkey, t))
                     except Exception:
                         pass
         if not tables:
             return False
+
+        # osu!.exe is a bare apphost with version 0.0.0.0; the real game version lives in osu.Game.dll.
+        exe_vkey: tuple[int, ...] = ()
+        for ver_path in (
+            os.path.join(os.path.dirname(self.proc.exe_path), "osu.Game.dll"),
+            self.proc.exe_path,
+        ):
+            cand_vkey = lazer_version_key(read_pe_file_version(ver_path))
+            if len(cand_vkey) >= 2 and any(cand_vkey):
+                exe_vkey = cand_vkey
+                break
+        if exe_vkey:
+            def _table_rank(item: tuple[tuple[int, ...], dict[str, Any]]) -> tuple[int, tuple[int, ...]]:
+                vk = item[0]
+                if vk == exe_vkey:
+                    rank = 2  # exact build match
+                elif vk and vk < exe_vkey:
+                    rank = 1  # closest older table
+                else:
+                    rank = 0
+                return (rank, vk)
+
+            tables.sort(key=_table_rank, reverse=True)
+        else:
+            tables.sort(key=lambda item: item[0], reverse=True)
 
         # Scan MARKER_PATTERN (`01 01 00 00 00 00 80 44 00 00 40 44`)
         marker_bytes = bytes.fromhex("010100000000804400004044")
@@ -1879,7 +1985,7 @@ class OsuReader:
             return False
 
         # Structural proof across candidate tables & candidate game_bases
-        for tbl in tables:
+        for _, tbl in tables:
             st_off = self._lookup_lazer_offset(tbl, ["OsuGame"], "<Storage>k__BackingField")
             clk_off = self._lookup_lazer_offset(tbl, ["OsuGame"], "beatmapClock")
             trk_off = self._lookup_lazer_offset(tbl, ["FramedBeatmapClock"], "interpolatedTrack")

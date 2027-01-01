@@ -2,7 +2,7 @@
   "name": "mania-skill-calendar",
   "description": "osu!mania 实时双倍速难度看板 · 五键型每日最佳状态日历 · 生涯巅峰追踪器（基于 LeoBlackMT/osumania_map_analyser 引擎）",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "module",
   "license": "MIT",
   "repository": {
