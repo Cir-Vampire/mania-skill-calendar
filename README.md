@@ -257,7 +257,6 @@ mania-skill-calendar/
 **其他更新**
 
 - 🔄 **新增 GitHub Release 版本检查**：右上角版本按钮可检查当前是否为 GitHub 最新 Release 版本，启动时自动静默检查一次；发现新版本时高亮提示并展示更新说明与下载入口（`backend/version.py` + `GET /api/update/check`）
-- 📝 **修正键型英文术语**：切 = `Stream`（Jumpstream / Handstream / Jumptrill / Split Trill 多押切谱），乱 = `Speed`（高速单键楼梯 / 交互乱谱）；并在「五大键型 + Vibro 自动识别」中补充独立键型 **震 · Vibro** 的三路检测与 OD7 计分说明
 - 🖼️ **README 新增导入弹窗截图**：在「本地历史成绩一键导入」章节展示恢复游戏内成绩（scores.db）与找回 / 补下缺失谱面（.osz）入口
 
 **新增排查工具**
