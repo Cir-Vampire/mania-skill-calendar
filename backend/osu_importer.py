@@ -471,6 +471,7 @@ def detect_osu_dir(custom_songs_dir: str = "") -> str:
 
 def _detect_cfg_username(osu_dir: str) -> str:
     try:
+        # 1. osu!stable: osu!.<WindowsUser>.cfg
         for fn in os.listdir(osu_dir):
             if fn.startswith("osu!.") and fn.endswith(".cfg"):
                 full = os.path.join(osu_dir, fn)
@@ -480,6 +481,15 @@ def _detect_cfg_username(osu_dir: str) -> str:
                             parts = line.split("=", 1)
                             if len(parts) == 2 and parts[1].strip():
                                 return parts[1].strip()
+        # 2. osu!lazer: game.ini (Username = ...)
+        game_ini = os.path.join(osu_dir, "game.ini")
+        if os.path.isfile(game_ini):
+            with open(game_ini, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if line.startswith("Username"):
+                        parts = line.split("=", 1)
+                        if len(parts) == 2 and parts[1].strip():
+                            return parts[1].strip()
     except Exception:
         pass
     return ""
@@ -1160,8 +1170,10 @@ class OsuHistoryImporter:
                                                     by_md5[m_info["md5"]] = m_info
                                                     continue
                                                 if fname in known_osr:
+                                                    osr_rec = dict(known_osr[fname])
+                                                    osr_rec["osr_path"] = e3.path
                                                     osr_total_files += 1
-                                                    raw_scores.append(dict(known_osr[fname]))
+                                                    raw_scores.append(osr_rec)
                                                     continue
                                                 try:
                                                     sz = e3.stat(follow_symlinks=False).st_size
@@ -1411,6 +1423,9 @@ class OsuHistoryImporter:
         db_info, scores, osr_total_files = self._collect_local_scores(target_dir, on_progress=on_progress)
         by_md5: dict[str, dict[str, Any]] = db_info.get("by_md5") or {}
 
+        is_lazer_dir = os.path.isfile(os.path.join(target_dir, "client.realm")) or (
+            os.path.isdir(os.path.join(target_dir, "files")) and not os.path.isfile(os.path.join(target_dir, "osu!.db"))
+        )
         detected_player = db_info.get("player_name") or _detect_cfg_username(target_dir)
         player_counts: dict[str, int] = {}
         for s in scores:
@@ -1421,7 +1436,9 @@ class OsuHistoryImporter:
             {"name": k, "count": v}
             for k, v in sorted(player_counts.items(), key=lambda kv: (-kv[1], kv[0].lower()))
         ]
-        if not detected_player and players:
+        # In osu!lazer (when game.ini Username is blank / logged out), do NOT mislabel
+        # whichever player has the most replays as the local account owner.
+        if not detected_player and not is_lazer_dir and players:
             detected_player = players[0]["name"]
 
         # Count matched vs missing maps for detected player (and overall)
@@ -1445,9 +1462,6 @@ class OsuHistoryImporter:
         missing_in_db = self.db.count_missing_map_plays()
         cached_only_in_db = self.db.count_cached_only_plays()
         total_recomputable_in_db = self.db.count_recomputable_plays()
-        is_lazer_dir = os.path.isfile(os.path.join(target_dir, "client.realm")) or (
-            os.path.isdir(os.path.join(target_dir, "files")) and not os.path.isfile(os.path.join(target_dir, "osu!.db"))
-        )
 
         return {
             "ok": True,
@@ -1608,6 +1622,9 @@ class OsuHistoryImporter:
                 self._status["phase"] = "importing"
                 self._status["total"] = len(scores)
 
+            client_tag = "lazer-import" if (client_target == "lazer" or (
+                os.path.isdir(os.path.join(target_dir, "files")) and not os.path.isfile(os.path.join(target_dir, "osu!.db"))
+            )) else "stable-import"
             algo = settings.get("estimator_algorithm", "Mixed")
             existing_fps = self.db.get_all_fingerprints()
             missing_fp_to_id = self.db.get_missing_map_fingerprints()
@@ -1753,8 +1770,11 @@ class OsuHistoryImporter:
                             classic_mod=not is_v2,
                             with_graph=False,
                         )
-                    except Exception:
+                    except Exception as exc:
                         analysis = None
+                        with self._lock:
+                            self._status["failed"] += 1
+                            self._status["last_error"] = f"{title} [{version}]: {exc}"
                 else:
                     analysis = None
 
@@ -1796,7 +1816,7 @@ class OsuHistoryImporter:
                     play_row = {
                         "played_at": played_at,
                         "date_key": date_key,
-                        "client": "stable-import",
+                        "client": client_tag,
                         "fingerprint": fp,
                         "beatmap_md5": md5,
                         "beatmap_path": osu_path,
@@ -1883,7 +1903,7 @@ class OsuHistoryImporter:
                     play_row = {
                         "played_at": played_at,
                         "date_key": date_key,
-                        "client": "stable-import",
+                        "client": client_tag,
                         "fingerprint": fp,
                         "beatmap_md5": md5,
                         "beatmap_path": "",
@@ -2128,6 +2148,7 @@ class OsuHistoryImporter:
                     on_dl_progress=_on_dl_progress,
                     lazer_osz_dir=lazer_osz_dir,
                     cache_dir=self.cache_dir,
+                    cancel_event=self._cancel,
                 )
                 pending_md5s.discard(md5)
                 if matched_path:

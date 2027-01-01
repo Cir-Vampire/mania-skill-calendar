@@ -527,6 +527,7 @@ function parseTimingsAndDetectSV(osuText) {
     let svIntervals = 0;
     let inSV = false;
     let svStartTime = 0;
+    let hasExtremeTiming = false;
     const SV_EPS = 0.05;
 
     for (const line of lines) {
@@ -537,9 +538,20 @@ function parseTimingsAndDetectSV(osuText) {
         const parts = t.split(',');
         const offset = parseFloat(parts[0]);
         const beatLength = parseFloat(parts[1]);
-        const signature = parseInt(parts[2]) || 4;
+        const rawSig = parseInt(parts[2], 10);
+        const signature = Number.isFinite(rawSig) && rawSig >= 1 && rawSig <= 16 ? rawSig : 4;
+
+        if (!Number.isFinite(offset) || !Number.isFinite(beatLength) || beatLength === 0) {
+            continue;
+        }
 
         if (beatLength > 0) {
+            // Ignore extreme gimmick stop/pause timing points (e.g. 1E-50 ms or 100200400 ms)
+            // which otherwise collapse blockLen to ~0 and cause float64 infinite loops.
+            if (beatLength < 10 || beatLength > 60000) {
+                hasExtremeTiming = true;
+                continue;
+            }
             uninherited.push({ offset, beatLength, signature });
         } else {
             // 继承 timing point：beatLength < 0，速度 = -100 / beatLength
@@ -556,10 +568,13 @@ function parseTimingsAndDetectSV(osuText) {
         }
     }
     // 处理末尾仍在 SV 中的情况
-    if (inSV) svTotalMs += (uninherited.length > 0 ? uninherited[uninherited.length - 1].offset : 0) - svStartTime;
+    if (inSV && uninherited.length > 0) {
+        const lastOff = uninherited[uninherited.length - 1].offset;
+        if (lastOff > svStartTime) svTotalMs += lastOff - svStartTime;
+    }
 
     const timings = uninherited.length > 0 ? uninherited : [{ offset: 0, beatLength: 500, signature: 4 }];
-    const isSV = svIntervals > 1 && svTotalMs > 2000;
+    const isSV = hasExtremeTiming || (svIntervals > 1 && svTotalMs > 2000);
     return { timings, isSV };
 }
 
@@ -572,7 +587,9 @@ function getUnitLength(timings, timeMs) {
         if (tp.offset <= timeMs) active = tp;
         else break;
     }
-    return active.signature * active.beatLength * 4;
+    const bl = Number.isFinite(active?.beatLength) ? Math.max(20, Math.min(10000, active.beatLength)) : 500;
+    const sig = Number.isFinite(active?.signature) && active.signature >= 1 ? Math.min(16, active.signature) : 4;
+    return sig * bl * 4;
 }
 
 /**
@@ -651,8 +668,12 @@ function getLNParts(pureLN, osuText, _speedRate, odFlag, cvtFlag, parsed = null)
     // SV 回退：复杂 SV → 固定5秒区块；否则 → 4小节区块
     const SV_FIXED_BLOCK = 5000;
     function getBlockLength(timeMs) {
-        if (isSV) return SV_FIXED_BLOCK * speedRate;
-        return getUnitLength(tpTimings, timeMs) * speedRate;
+        const rawLen = isSV ? SV_FIXED_BLOCK * speedRate : getUnitLength(tpTimings, timeMs) * speedRate;
+        const minStep = Math.max(50, Math.abs(timeMs) * 1e-9);
+        if (!Number.isFinite(rawLen) || rawLen < minStep) {
+            return Math.max(minStep, SV_FIXED_BLOCK * Math.abs(speedRate || 1));
+        }
+        return rawLen;
     }
 
     // 判断 LN 占比是否达到阈值（基于音符数量）
@@ -697,10 +718,16 @@ function getLNParts(pureLN, osuText, _speedRate, odFlag, cvtFlag, parsed = null)
     let WindowList1 = new Array();
 
     let scanIndex = 0;
+    let blockGuard = 0;
+    const MAX_BLOCKS = 50000;
 
-    while (blockStart <= lastNoteTime) {
+    while (blockStart <= lastNoteTime && blockGuard < MAX_BLOCKS) {
+        blockGuard += 1;
         const blockLen = getBlockLength(blockStart);
-        const blockEnd = blockStart + blockLen;
+        let blockEnd = blockStart + blockLen;
+        if (!Number.isFinite(blockEnd) || blockEnd <= blockStart) {
+            blockEnd = blockStart + Math.max(50, SV_FIXED_BLOCK * Math.abs(speedRate || 1));
+        }
 
         const block = countNotesInRange(blockStart, blockEnd, scanIndex);
         scanIndex = block.nextIndex;
@@ -716,10 +743,13 @@ function getLNParts(pureLN, osuText, _speedRate, odFlag, cvtFlag, parsed = null)
             let extendNoteEnd = block.noteEndIdx;
             let accumRC = block.riceCount;
             let accumLN = block.lnCount;
+            let extGuard = 0;
 
-            while (true) {
+            while (extGuard < MAX_BLOCKS) {
+                extGuard += 1;
                 const nextStart = extendEnd;
                 const nextEnd = nextStart + getBlockLength(nextStart);
+                if (!Number.isFinite(nextEnd) || nextEnd <= nextStart) break;
                 const peek = countNotesInRange(nextStart, nextEnd, scanIndex);
 
                 if (peek.noteStartIdx === -1) break;
@@ -736,11 +766,15 @@ function getLNParts(pureLN, osuText, _speedRate, odFlag, cvtFlag, parsed = null)
             }
 
             WindowList1.push([block.noteStartIdx, extendNoteEnd]);
-            blockStart = extendEnd;
+            blockStart = extendEnd > blockStart ? extendEnd : blockEnd;
         } else {
             // 弱区块：窥视下一个区块，如果 LN 时长覆盖 >25% → 扩展1个单位；这一机制在纯LN检测时被禁用
             const nextStart = blockEnd;
             const nextEnd = nextStart + getBlockLength(nextStart);
+            if (!Number.isFinite(nextEnd) || nextEnd <= nextStart) {
+                blockStart = blockEnd;
+                continue;
+            }
             const peek = countNotesInRange(nextStart, nextEnd, scanIndex);
 
             if (peek.noteStartIdx !== -1 && !pureLN && isLNDurationValid(peek.noteStartIdx, peek.noteEndIdx, nextStart, nextEnd, 0.25)) {

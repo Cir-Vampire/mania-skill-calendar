@@ -56,20 +56,49 @@ def _find_node_executable() -> str:
 
 
 class NodeAnalyzerBridge:
-    """Thread-safe bridge to persistent `node analyzer_worker.mjs` subprocess."""
+    """Thread-safe bridge to persistent `node analyzer_worker.mjs` subprocess with hang timeout."""
 
-    def __init__(self, worker_script: str):
+    def __init__(self, worker_script: str, request_timeout_s: float = 15.0):
         self.worker_script = worker_script
+        self.request_timeout_s = float(request_timeout_s)
         self._lock = threading.Lock()
         self._proc: subprocess.Popen[str] | None = None
+        self._stdout_queue: queue.Queue[str | None] = queue.Queue()
         self._req_id = 0
+
+    def _kill_proc_locked(self) -> None:
+        if self._proc is not None:
+            try:
+                self._proc.kill()
+            except Exception:
+                pass
+            try:
+                self._proc.wait(timeout=1.5)
+            except Exception:
+                pass
+            self._proc = None
+        self._stdout_queue = queue.Queue()
+
+    def _start_reader_thread(self, proc: subprocess.Popen[str], out_q: queue.Queue[str | None]) -> None:
+        def _reader() -> None:
+            try:
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    out_q.put(line)
+            except Exception:
+                pass
+            finally:
+                out_q.put(None)
+
+        threading.Thread(target=_reader, daemon=True, name="mma-stdout-reader").start()
 
     def _ensure_proc(self) -> subprocess.Popen[str]:
         if self._proc is not None and self._proc.poll() is None:
             return self._proc
+        self._kill_proc_locked()
         creationflags = BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW
         node_bin = _find_node_executable()
-        self._proc = subprocess.Popen(
+        proc = subprocess.Popen(
             [node_bin, self.worker_script],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -79,25 +108,63 @@ class NodeAnalyzerBridge:
             bufsize=1,
             creationflags=creationflags,
         )
-        # Wait for ready banner
-        if self._proc.stdout:
-            _ = self._proc.stdout.readline()
+        out_q: queue.Queue[str | None] = queue.Queue()
+        self._start_reader_thread(proc, out_q)
+        # Wait for ready banner with timeout
+        try:
+            banner = out_q.get(timeout=10.0)
+            if banner is None:
+                self._proc = proc
+                self._kill_proc_locked()
+                raise RuntimeError("Analyzer worker exited during startup")
+        except queue.Empty:
+            self._proc = proc
+            self._kill_proc_locked()
+            raise TimeoutError("Analyzer worker startup timed out")
+        self._proc = proc
+        self._stdout_queue = out_q
         return self._proc
 
-    def analyze(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def analyze(self, payload: dict[str, Any], timeout_s: float | None = None) -> dict[str, Any]:
+        wait_s = self.request_timeout_s if timeout_s is None else float(timeout_s)
         with self._lock:
             proc = self._ensure_proc()
+            out_q = self._stdout_queue
+            # Drain any stale lines before sending a new request
+            while not out_q.empty():
+                try:
+                    out_q.get_nowait()
+                except queue.Empty:
+                    break
             self._req_id += 1
             rid = self._req_id
             msg = json.dumps({"id": rid, "payload": payload}, ensure_ascii=False) + "\n"
-            assert proc.stdin is not None and proc.stdout is not None
-            proc.stdin.write(msg)
-            proc.stdin.flush()
+            assert proc.stdin is not None
+            try:
+                proc.stdin.write(msg)
+                proc.stdin.flush()
+            except Exception as exc:
+                self._kill_proc_locked()
+                raise RuntimeError(f"Analyzer worker write failed: {exc}") from exc
+
+            deadline = time.monotonic() + wait_s
             while True:
-                line = proc.stdout.readline()
-                if not line:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self._kill_proc_locked()
+                    raise TimeoutError(f"Analyzer worker timed out after {wait_s:.1f}s")
+                try:
+                    line = out_q.get(timeout=remaining)
+                except queue.Empty:
+                    self._kill_proc_locked()
+                    raise TimeoutError(f"Analyzer worker timed out after {wait_s:.1f}s")
+                if line is None:
+                    self._kill_proc_locked()
                     raise RuntimeError("Analyzer worker exited unexpectedly")
-                resp = json.loads(line)
+                try:
+                    resp = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
                 if resp.get("id") == rid:
                     if not resp.get("ok"):
                         raise RuntimeError(str(resp.get("error") or "Analysis failed"))
@@ -105,12 +172,7 @@ class NodeAnalyzerBridge:
 
     def close(self) -> None:
         with self._lock:
-            if self._proc is not None:
-                try:
-                    self._proc.terminate()
-                except Exception:
-                    pass
-                self._proc = None
+            self._kill_proc_locked()
 
 
 class ManiaTrackerService:

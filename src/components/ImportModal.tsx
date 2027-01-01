@@ -359,18 +359,25 @@ export const ImportModal: React.FC<ImportModalProps> = ({ open, onClose, onImpor
         }
         if (!sp.running && sp.result) {
           setScan(sp.result);
-          if (sp.result.ok && !playerFilter) {
-            const total = sp.result.mania_scores_total || 0;
-            const det = sp.result.detected_player || '';
-            const detEntry = (sp.result.players || []).find(
-              (p) => p.name.toLowerCase() === det.toLowerCase(),
-            );
-            // Only auto-select detected_player if it accounts for at least 50% of local scores;
-            // otherwise default to __ALL__ so multi-username / offline players don't lose history.
-            if (det && detEntry && total > 0 && detEntry.count / total >= 0.5) {
-              setPlayerFilter(det);
-            } else {
-              setPlayerFilter('__ALL__');
+          if (sp.result.ok) {
+            const players = sp.result.players || [];
+            const filterMissing =
+              Boolean(playerFilter) &&
+              playerFilter !== '__ALL__' &&
+              !players.some((p) => p.name.toLowerCase() === playerFilter.toLowerCase());
+            if (!playerFilter || filterMissing) {
+              const total = sp.result.mania_scores_total || 0;
+              const det = sp.result.detected_player || '';
+              const detEntry = players.find(
+                (p) => p.name.toLowerCase() === det.toLowerCase(),
+              );
+              // Only auto-select detected_player if it accounts for at least 50% of local scores;
+              // otherwise default to __ALL__ so multi-username / offline players don't lose history.
+              if (det && detEntry && total > 0 && detEntry.count / total >= 0.5) {
+                setPlayerFilter(det);
+              } else {
+                setPlayerFilter('__ALL__');
+              }
             }
           }
         }

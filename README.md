@@ -20,6 +20,14 @@
 
 ---
 
+## 🖼️ 界面预览
+
+<div align="center">
+  <img src="docs/screenshot.png" alt="Mania 生涯日历主界面：4K 专属巅峰榜、每日键型状态日历与当日状态详情" width="100%" />
+</div>
+
+<p align="center"><sub>4K 专属巅峰榜（叠 / 切 / 技 / 乱 / 面）· 每日键型状态日历 · 当日五键型最佳与游玩流水记录（含准度折算）</sub></p>
+
 ## 📖 这是什么？
 
 **Mania 生涯日历**是一个本地运行的 osu!mania 练习追踪工具。它在选歌时实时给出**当前倍速 + 原速**两套难度、星数与键型判断，在你进入谱面时切换到轻量置顶悬浮窗展示帧率无关的按键 / KPS / 密度曲线，并把每一局成绩按 **叠 / 切 / 技 / 乱 / 面** 五种键型自动归档到日历中，形成你专属的「每日最佳状态」与「4K / 6K / 7K 独立生涯巅峰榜」。
@@ -96,7 +104,7 @@
 
 ### 方式一：下载 Release 压缩包（推荐）
 
-1. 前往本仓库的 **Releases** 页面，下载最新版 `ManiaSkillCalendar-v1.0.0-clean.zip`（解压后目录名为 `Mania生涯日历`）
+1. 前往本仓库的 **Releases** 页面，下载最新版 `ManiaSkillCalendar-v1.0.1-clean.zip`（解压后目录名为 `Mania生涯日历`）
 2. 解压到任意目录（请勿在压缩包内直接双击运行）
 3. 双击 **`启动Mania生涯日历.bat`**
 4. 程序会自动启动本地服务并在独立应用窗口中打开界面（默认 `http://127.0.0.1:8788`）
@@ -183,6 +191,25 @@ mania-skill-calendar/
 ├── THIRD_PARTY_NOTICES.md     # 第三方代码与组件来源声明
 └── package.json / vite.config.ts / tsconfig.json
 ```
+
+## 📝 更新日志
+
+### v1.0.1（2027-01-01）
+
+**Bug 修复**
+
+- 🐛 **修复极端红线谱面导致分析线程卡死**：`vendor/mma/rework/sunnyWindowAlgorithm.js` 对 `beatLength = 1E-50` 之类的整活红线会陷入浮点精度死循环（如 `Shiawase ni nareru kakushi komando ga aru rashii [Madness]`）；现过滤非有限 / `0` / 极端红线（`< 10 ms` 或 `> 60 s`）并回退到安全分块，同时加入区间钳制、最小前进步长与 `MAX_BLOCKS` 上限（该谱面分析从无限卡死降为约 39 ms）
+- ⏱️ **分析进程增加超时与自恢复**：`backend/tracker_service.py` 的 `NodeAnalyzerBridge` 新增独立读取线程、**15 秒单曲超时**、非 JSON 杂行跳过，超时或崩溃后自动强杀并重启 Node 子进程
+- 🛡️ **导入流程容错**：`backend/osu_importer.py` 单曲分析超时 / 报错时计入 `failed` 并记录 `last_error`，并补全 `_run_reanalyze_missing` 漏传的 `cancel_event`
+- 👤 **修复 osu!lazer 用户名识别**：
+  - `_detect_cfg_username()` 兼容读取 Lazer `game.ini` 的 `Username`
+  - 未登录时不再把回放最多的玩家误标为「本机 osu! 账号」，默认保持 `全部玩家`
+  - 从 `lazer_files_index.json` 缓存命中的 `.osr` 正确恢复 `osr_path`（实测 860 / 860），恢复 Lazer 回放精确 OD 重判
+  - Lazer 导入来源标记改为 `lazer-import`；导入弹窗手动切换目录后自动重置失效的 `playerFilter`，空用户名回放统一归并为 `Unknown / 无用户名`
+
+### v1.0.0（2027-01-01）
+
+- 🎉 首个公开发布版本：双倍速难度看板、五键型每日状态日历、4K / 6K / 7K 巅峰榜、原生 WPF 置顶悬浮窗、历史成绩导入
 
 ## 🔐 隐私与安全
 
