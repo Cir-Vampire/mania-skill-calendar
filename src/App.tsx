@@ -34,6 +34,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { ImportModal } from './components/ImportModal';
 import { CareerTopModal } from './components/CareerTopModal';
 import { UpdateModal } from './components/UpdateModal';
+import { SkillTrendSection } from './components/SkillTrendSection';
 
 const TRIANGLES = Array.from({ length: 22 }, (_, i) => ({
   id: i,
@@ -54,18 +55,26 @@ function getLocalTodayKey(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
+function readStoredKeyMode(storageKey: string, fallback: KeyModeFilter): KeyModeFilter {
+  try {
+    const saved = window.localStorage.getItem(storageKey);
+    if (saved === '4' || saved === '6' || saved === '7' || saved === 'all') return saved;
+  } catch {}
+  return fallback;
+}
+
 export const App: React.FC = () => {
   const initialToday = getLocalTodayKey();
   const [year, setYear] = useState<number>(() => new Date().getFullYear());
   const [month, setMonth] = useState<number>(() => new Date().getMonth() + 1);
   const [selectedDate, setSelectedDate] = useState<string>(initialToday);
-  const [keyMode, setKeyMode] = useState<KeyModeFilter>(() => {
-    try {
-      const saved = window.localStorage.getItem('mania_cal_key_mode');
-      if (saved === '4' || saved === '6' || saved === '7' || saved === 'all') return saved;
-    } catch {}
-    return '4';
-  });
+  // Three independent key-count selectors: career peaks, day status/calendar, and trend chart
+  const [careerKeyMode, setCareerKeyMode] = useState<KeyModeFilter>(() =>
+    readStoredKeyMode('mania_cal_key_mode', '4'),
+  );
+  const [dayKeyMode, setDayKeyMode] = useState<KeyModeFilter>(() =>
+    readStoredKeyMode('mania_day_key_mode', '4'),
+  );
 
   const [live, setLive] = useState<LivePayload | null>(null);
   const [monthData, setMonthData] = useState<CalendarMonthResponse | null>(null);
@@ -83,6 +92,7 @@ export const App: React.FC = () => {
   const [updateOpen, setUpdateOpen] = useState<boolean>(false);
   const [updateChecking, setUpdateChecking] = useState<boolean>(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResponse | null>(null);
+  const [trendRefreshKey, setTrendRefreshKey] = useState<number>(0);
 
   const lastSeqRef = useRef<number>(-1);
 
@@ -135,31 +145,55 @@ export const App: React.FC = () => {
     }
   }, [updateInfo, checkUpdate]);
 
-  const handleChangeKeyMode = useCallback((mode: KeyModeFilter) => {
-    setKeyMode(mode);
+  const handleChangeCareerKeyMode = useCallback((mode: KeyModeFilter) => {
+    setCareerKeyMode(mode);
     try {
       window.localStorage.setItem('mania_cal_key_mode', mode);
     } catch {}
   }, []);
 
-  const refreshCalendarAndCareer = useCallback(
-    async (y: number, m: number, dKey: string, km: KeyModeFilter = keyMode) => {
+  const handleChangeDayKeyMode = useCallback((mode: KeyModeFilter) => {
+    setDayKeyMode(mode);
+    try {
+      window.localStorage.setItem('mania_day_key_mode', mode);
+    } catch {}
+  }, []);
+
+  const refreshCalendarAndDay = useCallback(
+    async (y: number, m: number, dKey: string, km: KeyModeFilter = dayKeyMode) => {
       const kq = km === 'all' ? '' : `&keys=${encodeURIComponent(km)}`;
-      const kqOnly = km === 'all' ? '' : `?keys=${encodeURIComponent(km)}`;
       try {
-        const [calRes, dayRes, carRes] = await Promise.all([
+        const [calRes, dayRes] = await Promise.all([
           fetch(`/api/calendar?year=${y}&month=${m}${kq}`).then((r) => r.json()),
           fetch(`/api/day?date=${encodeURIComponent(dKey)}${kq}`).then((r) => r.json()),
-          fetch(`/api/career${kqOnly}`).then((r) => r.json()),
         ]);
         setMonthData(calRes);
         setDayDetail(dayRes);
+      } catch {
+        // ignore transient network errors
+      }
+    },
+    [dayKeyMode],
+  );
+
+  const refreshCareerPeaks = useCallback(
+    async (km: KeyModeFilter = careerKeyMode) => {
+      const kqOnly = km === 'all' ? '' : `?keys=${encodeURIComponent(km)}`;
+      try {
+        const carRes = await fetch(`/api/career${kqOnly}`).then((r) => r.json());
         setCareer(carRes);
       } catch {
         // ignore transient network errors
       }
     },
-    [keyMode],
+    [careerKeyMode],
+  );
+
+  const refreshAllData = useCallback(
+    async (y: number, m: number, dKey: string) => {
+      await Promise.all([refreshCalendarAndDay(y, m, dKey), refreshCareerPeaks()]);
+    },
+    [refreshCalendarAndDay, refreshCareerPeaks],
   );
 
   // Initial settings & calendar load
@@ -173,14 +207,17 @@ export const App: React.FC = () => {
         }
       })
       .catch(() => {});
-
-    refreshCalendarAndCareer(year, month, selectedDate);
   }, []);
 
-  // Refresh month/day whenever user navigates calendar or switches 4K/6K/7K
+  // Calendar + selected-day detail follow the independent Day key-count mode
   useEffect(() => {
-    refreshCalendarAndCareer(year, month, selectedDate, keyMode);
-  }, [year, month, selectedDate, keyMode, refreshCalendarAndCareer]);
+    refreshCalendarAndDay(year, month, selectedDate, dayKeyMode);
+  }, [year, month, selectedDate, dayKeyMode, refreshCalendarAndDay]);
+
+  // Career peak hall of fame follows its own key-count mode
+  useEffect(() => {
+    refreshCareerPeaks(careerKeyMode);
+  }, [careerKeyMode, refreshCareerPeaks]);
 
   // Adaptive Live Polling (slows down automatically during active osu! gameplay or hidden tab!)
   useEffect(() => {
@@ -202,7 +239,8 @@ export const App: React.FC = () => {
             }
             if (data.seq !== lastSeqRef.current) {
               lastSeqRef.current = data.seq;
-              refreshCalendarAndCareer(year, month, selectedDate);
+              refreshAllData(year, month, selectedDate);
+              setTrendRefreshKey((v) => v + 1);
             }
           }
         } catch {
@@ -219,7 +257,7 @@ export const App: React.FC = () => {
       cancelled = true;
       if (timerId) window.clearTimeout(timerId);
     };
-  }, [year, month, selectedDate, refreshCalendarAndCareer]);
+  }, [year, month, selectedDate, refreshAllData]);
 
   const handleToggleTheme = async () => {
     const next = theme === 'dark' ? 'light' : 'dark';
@@ -276,7 +314,8 @@ export const App: React.FC = () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    await refreshCalendarAndCareer(year, month, selectedDate);
+    await refreshAllData(year, month, selectedDate);
+    setTrendRefreshKey((v) => v + 1);
   };
 
   const handleDeletePlay = async (id: number) => {
@@ -285,7 +324,8 @@ export const App: React.FC = () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id }),
     });
-    await refreshCalendarAndCareer(year, month, selectedDate);
+    await refreshAllData(year, month, selectedDate);
+    setTrendRefreshKey((v) => v + 1);
   };
 
   const handleRetagPlay = async (id: number, skillset: SkillsetKey) => {
@@ -294,7 +334,8 @@ export const App: React.FC = () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, skillset }),
     });
-    await refreshCalendarAndCareer(year, month, selectedDate);
+    await refreshAllData(year, month, selectedDate);
+    setTrendRefreshKey((v) => v + 1);
   };
 
   const handleSaveSettings = async (patch: Partial<AppSettings>) => {
@@ -305,6 +346,7 @@ export const App: React.FC = () => {
     }).then((r) => r.json());
     if (res.settings) {
       setSettings(res.settings);
+      setTrendRefreshKey((v) => v + 1);
     }
   };
 
@@ -480,8 +522,8 @@ export const App: React.FC = () => {
         {/* 2. Career Peak Hall of Fame (叠 / 切 / 技 / 乱 / 面) + 4K/6K/7K Key Mode Switcher */}
         <CareerPeaksRow
           career={career}
-          keyMode={keyMode}
-          onChangeKeyMode={handleChangeKeyMode}
+          keyMode={careerKeyMode}
+          onChangeKeyMode={handleChangeCareerKeyMode}
           onOpenSkillRank={(sk) => setTopRankSkill(sk)}
         />
 
@@ -506,13 +548,16 @@ export const App: React.FC = () => {
 
           <DayInspector
             detail={dayDetail}
-            keyMode={keyMode}
-            onChangeKeyMode={handleChangeKeyMode}
+            keyMode={dayKeyMode}
+            onChangeKeyMode={handleChangeDayKeyMode}
             onDeletePlay={handleDeletePlay}
             onRetagPlay={handleRetagPlay}
             onOpenManualModal={() => setDrawerOpen(true)}
           />
         </div>
+
+        {/* 4. Skillset Skill Progression Trend Chart */}
+        <SkillTrendSection refreshKey={trendRefreshKey} />
 
         {/* Footer Attribution & Performance Notice */}
         <footer
@@ -555,13 +600,16 @@ export const App: React.FC = () => {
       <ImportModal
         open={importOpen}
         onClose={() => setImportOpen(false)}
-        onImportDone={() => refreshCalendarAndCareer(year, month, selectedDate)}
+        onImportDone={() => {
+          refreshAllData(year, month, selectedDate);
+          setTrendRefreshKey((v) => v + 1);
+        }}
       />
 
       <CareerTopModal
         open={topRankSkill !== null}
         initialSkillset={topRankSkill || 'jack'}
-        initialKeyMode={keyMode}
+        initialKeyMode={careerKeyMode}
         onClose={() => setTopRankSkill(null)}
         onJumpToDate={handleJumpToDate}
       />

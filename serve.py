@@ -660,19 +660,36 @@ def _run_update_job() -> None:
 CTX: AppContext | None = None
 
 
+_CLIENT_DISCONNECT_ERRORS = (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)
+
+
 class CalendarHTTPHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args: Any, **kwargs: Any):
         super().__init__(*args, directory=DIST_DIR, **kwargs)
 
+    def end_headers(self) -> None:
+        # Never let Edge --app mode serve a stale cached index.html pointing at old hashed bundles.
+        parsed_path = urllib.parse.urlparse(self.path).path
+        if not parsed_path.startswith("/api") and (
+            parsed_path in ("", "/") or parsed_path.endswith(".html")
+        ):
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Expires", "0")
+        super().end_headers()
+
     def _send_json(self, obj: Any, status: int = 200) -> None:
         payload = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        except _CLIENT_DISCONNECT_ERRORS:
+            return
 
     def _read_json_body(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length") or 0)
@@ -725,6 +742,10 @@ class CalendarHTTPHandler(http.server.SimpleHTTPRequestHandler):
 
         if path == "/api/career":
             self._send_json(CTX.tracker.db.get_career_peaks(keys=_parse_keys_param()))
+            return
+
+        if path == "/api/trend":
+            self._send_json(CTX.tracker.db.get_skill_trend(keys=_parse_keys_param()))
             return
 
         if path == "/api/career/top":
@@ -1070,13 +1091,16 @@ class CalendarHTTPHandler(http.server.SimpleHTTPRequestHandler):
                 mime = "image/webp"
             else:
                 mime = "image/jpeg"
-        self.send_response(200)
-        self.send_header("Content-Type", mime)
-        self.send_header("Cache-Control", "public, max-age=3600")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except _CLIENT_DISCONNECT_ERRORS:
+            return
 
     def _serve_thumbnail_image(self, bg_path: str, md5_key: str = "") -> None:
         if not bg_path or not os.path.isfile(bg_path):
@@ -1093,13 +1117,16 @@ class CalendarHTTPHandler(http.server.SimpleHTTPRequestHandler):
         if not data:
             self.send_error(404, "Thumbnail generation failed")
             return
-        self.send_response(200)
-        self.send_header("Content-Type", "image/jpeg")
-        self.send_header("Cache-Control", "public, max-age=86400")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except _CLIENT_DISCONNECT_ERRORS:
+            return
 
     def log_message(self, format: str, *args: Any) -> None:
         pass
@@ -1108,6 +1135,12 @@ class CalendarHTTPHandler(http.server.SimpleHTTPRequestHandler):
 class ThreadedHTTPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     allow_reuse_address = True
     daemon_threads = True
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, _CLIENT_DISCONNECT_ERRORS):
+            return
+        super().handle_error(request, client_address)
 
 
 def _pick_windows_folder(initial_dir: str = "") -> str:

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Award, CalendarCheck2, Keyboard, Trophy, X, Zap } from 'lucide-react';
+import { Award, CalendarCheck2, Clock, Gamepad2, Keyboard, Trophy, X, Zap } from 'lucide-react';
 import {
   CareerPeaksResponse,
   KeyModeFilter,
@@ -43,7 +43,6 @@ export const CareerPeaksRow: React.FC<CareerPeaksRowProps> = ({
         <div className="section-title-group">
           <div className="section-accent-bar" />
           <h2>生涯最高水平 · {modeTitleSuffix}巅峰榜</h2>
-          <span>点击卡片可查看该键型按难度排行的最强谱面榜</span>
         </div>
 
         <div className="keymode-toolbar-right">
@@ -80,30 +79,41 @@ export const CareerPeaksRow: React.FC<CareerPeaksRowProps> = ({
             })}
           </div>
 
-          <button
-            type="button"
-            className={`lazer-btn vibro-pill-trigger ${vibroPeak ? 'has-peak' : ''}`}
-            onClick={() => setVibroOpen(true)}
-            title="点击查看独立的 Vibro（震谱）键型峰值与过段标准（已与常规键型隔离，防止误算常规实力）"
-          >
-            <Zap size={13} color={vibroVis.color} />
-            <span>更多键型 · Vibro</span>
-            {vibroPeak?.achieved_symbol && (
-              <span className="vibro-pill-badge">{vibroPeak.achieved_symbol}</span>
+          <div className="career-meta-grid" aria-label="键型与生涯统计">
+            <button
+              type="button"
+              className={`career-shell-pill vibro-pill-trigger ${vibroPeak ? 'has-peak' : ''}`}
+              onClick={() => setVibroOpen(true)}
+              title="点击查看独立的 Vibro（震谱）键型峰值与过段标准（已与常规键型隔离，防止误算常规实力）"
+            >
+              <Zap size={13} color={vibroVis.color} />
+              <span>Vibro</span>
+              {vibroPeak?.achieved_symbol && (
+                <span className="vibro-pill-badge">{vibroPeak.achieved_symbol}</span>
+              )}
+            </button>
+            {totals && (
+              <div className="career-shell-pill career-stats-capsule">
+                <span className="career-stat-seg accent-pink">
+                  <CalendarCheck2 size={13} />
+                  <span className="career-stat-label">活跃</span>
+                  <strong>{totals.active_days} 天</strong>
+                </span>
+                <i className="career-stat-divider" aria-hidden="true" />
+                <span className="career-stat-seg accent-cyan">
+                  <Clock size={13} />
+                  <span className="career-stat-label">生涯总时长</span>
+                  <strong>{formatDurationZh(totals.total_online_seconds)}</strong>
+                </span>
+                <i className="career-stat-divider" aria-hidden="true" />
+                <span className="career-stat-seg accent-gold">
+                  <Gamepad2 size={13} />
+                  <span className="career-stat-label">生涯总 PC</span>
+                  <strong>{totals.total_pc}</strong>
+                </span>
+              </div>
             )}
-          </button>
-
-          {totals && (
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <span className="pill-tag">
-                <CalendarCheck2 size={12} /> 活跃 {totals.active_days} 天
-              </span>
-              <span className="pill-tag">
-                生涯总时长 {formatDurationZh(totals.total_online_seconds)}
-              </span>
-              <span className="pill-tag">生涯总 PC {totals.total_pc}</span>
-            </div>
-          )}
+          </div>
         </div>
       </div>
 

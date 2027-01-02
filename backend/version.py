@@ -6,7 +6,7 @@ package.json, so the authoritative runtime version lives here.
 
 from __future__ import annotations
 
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.0.4"
 GITHUB_REPO = "Cir-Vampire/mania-skill-calendar"
 GITHUB_REPO_URL = f"https://github.com/{GITHUB_REPO}"
 GITHUB_RELEASES_URL = f"{GITHUB_REPO_URL}/releases"

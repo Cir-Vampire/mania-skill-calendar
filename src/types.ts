@@ -310,6 +310,34 @@ export interface CareerPeaksResponse {
   };
 }
 
+export interface TrendPoint {
+  date: string;
+  numeric: number;
+  symbol: string;
+  badge: string;
+  tier: string;
+  status: string;
+  title: string;
+  version: string;
+  bg_path: string;
+  beatmap_md5: string;
+  rate: number;
+  acc: number;
+  is_ln_rc_dual: boolean;
+}
+
+export interface TrendSkillsetData {
+  daily: TrendPoint[];
+}
+
+export interface SkillTrendResponse {
+  keys_filter?: number | null;
+  key_counts?: Record<string, number>;
+  available_start: string;
+  available_end: string;
+  skillsets: Record<SkillsetKey, TrendSkillsetData>;
+}
+
 export interface AppSettings {
   estimator_algorithm: string;
   theme: 'dark' | 'light';

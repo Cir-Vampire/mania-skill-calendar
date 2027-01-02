@@ -792,6 +792,103 @@ class CalendarDB:
             },
         }
 
+    def get_skill_trend(self, keys: int | None = None) -> dict[str, Any]:
+        """Return per-day best achieved level for every skillset (for the trend chart).
+
+        Each day keeps only the best qualifying (passed/interpolated) play of each
+        skillset, matching the Daily Best rules used by calendar/career peaks,
+        including the LN -> RC dual-track projection when enabled.
+        """
+        settings = self.get_settings()
+        dual_rc = bool(settings.get("ln_dual_track_rc", True))
+        rc_pass_acc = float(settings.get("rc_pass_acc", 96.0))
+        key_clause = " AND keys = ?" if keys else ""
+        cols = (
+            "id, played_at, date_key, keys, skillset, status, status_zh, "
+            "achieved_numeric, achieved_symbol, achieved_tier, achieved_badge, "
+            "effective_acc, acc_v1, acc_v2, target_acc, rate, title, version, "
+            "beatmap_md5, bg_path, score_algo, "
+            "rc_skillset, rc_status, rc_status_zh, rc_achieved_numeric, "
+            "rc_achieved_symbol, rc_achieved_tier, rc_achieved_badge"
+        )
+        with self._lock:
+            params: list[Any] = []
+            if keys:
+                params.append(int(keys))
+            rows = self._conn.execute(
+                f"""
+                SELECT {cols} FROM plays
+                WHERE (achieved_numeric IS NOT NULL OR rc_achieved_numeric IS NOT NULL){key_clause}
+                ORDER BY date_key ASC, played_at ASC, id ASC
+                """,
+                params,
+            ).fetchall()
+            key_rows = self._conn.execute(
+                "SELECT keys, COUNT(*) AS cnt FROM plays GROUP BY keys"
+            ).fetchall()
+            key_counts = {str(int(r["keys"])): int(r["cnt"]) for r in key_rows}
+
+        daily_best: dict[str, dict[str, dict[str, Any]]] = {k: {} for k in SKILLSETS}
+        for r in rows:
+            rd = dict(r)
+            dk = str(rd.get("date_key") or "")
+            if not dk:
+                continue
+            sk = str(rd.get("skillset") or "stream")
+            if sk in daily_best and rd.get("achieved_numeric") is not None:
+                prev = daily_best[sk].get(dk)
+                if self._is_better_candidate(rd, prev):
+                    daily_best[sk][dk] = rd
+            if (
+                dual_rc
+                and sk == "ln"
+                and rd.get("rc_skillset")
+                and rd.get("rc_achieved_numeric") is not None
+            ):
+                rc_sk = str(rd["rc_skillset"])
+                if rc_sk in daily_best and rc_sk != "ln":
+                    cand = self._project_ln_rc_candidate(rd, rc_pass_acc=rc_pass_acc)
+                    prev = daily_best[rc_sk].get(dk)
+                    if self._is_better_candidate(cand, prev):
+                        daily_best[rc_sk][dk] = cand
+
+        available_start = ""
+        available_end = ""
+        skillsets: dict[str, Any] = {}
+        for sk in SKILLSETS:
+            points: list[dict[str, Any]] = []
+            for dk in sorted(daily_best[sk].keys()):
+                rd = daily_best[sk][dk]
+                points.append(
+                    {
+                        "date": dk,
+                        "numeric": round(float(rd.get("achieved_numeric") or 0.0), 4),
+                        "symbol": str(rd.get("achieved_symbol") or ""),
+                        "badge": str(rd.get("achieved_badge") or ""),
+                        "tier": str(rd.get("achieved_tier") or ""),
+                        "status": str(rd.get("status") or ""),
+                        "title": str(rd.get("title") or ""),
+                        "version": str(rd.get("version") or ""),
+                        "bg_path": str(rd.get("bg_path") or ""),
+                        "beatmap_md5": str(rd.get("beatmap_md5") or ""),
+                        "rate": float(rd.get("rate") or 1.0),
+                        "acc": round(float(rd.get("effective_acc") or 0.0), 2),
+                        "is_ln_rc_dual": bool(rd.get("is_ln_rc_dual")),
+                    }
+                )
+            if points:
+                available_start = available_start or points[0]["date"]
+                available_end = max(available_end, points[-1]["date"])
+            skillsets[sk] = {"daily": points}
+
+        return {
+            "keys_filter": int(keys) if keys else None,
+            "key_counts": key_counts,
+            "available_start": available_start,
+            "available_end": available_end,
+            "skillsets": skillsets,
+        }
+
     def get_career_top_plays(
         self,
         skillset: str,

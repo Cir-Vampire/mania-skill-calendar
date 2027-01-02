@@ -409,19 +409,11 @@ export const CalendarPanel: React.FC<CalendarPanelProps> = ({
                     <span
                       title={
                         keysFilter
-                          ? `${keysFilter}K 实际游玩 ${keyPc} 局 · 当日总 PC ${totalPc}`
+                          ? `当日总 PC ${totalPc}（${keysFilter}K ${keyPc} 局）`
                           : `当日总 PC ${totalPc}`
                       }
                     >
-                      {keysFilter
-                        ? totalPc > 0 || keyPc > 0
-                          ? keyPc === totalPc
-                            ? `${keyPc} PC`
-                            : `${keysFilter}K ${keyPc} · 总${totalPc}`
-                          : ''
-                        : totalPc > 0
-                          ? `${totalPc} PC`
-                          : ''}
+                      {totalPc > 0 ? `${totalPc} PC` : ''}
                     </span>
                   </div>
                 </div>
